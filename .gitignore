@@ -10,3 +10,6 @@
 *.token
 .env
 .env.*
+
+# build backup
+*.exe~

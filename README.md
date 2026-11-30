@@ -1,0 +1,169 @@
+# 文档存档（docvault）
+
+给非技术文员的文档版本控制：**改完 → 说一句「存档」→ 要回滚时说「回到周三那版」**。
+
+没有服务端、没有对象存储、没有数据库。历史存在客户自己的 Gitee 私有仓库里，
+本机只有一个 exe。
+
+## 它能做什么
+
+| 能力 | 说明 |
+|---|---|
+| 存档 | 一次可存多个文件；说明自动生成，可改后确认 |
+| 历史 | 跨分片仓的一条时间线，能看到时间、谁改的、改了什么 |
+| 回滚 | 恢复旧版本并记为新版本，历史永不被改写 |
+| 并行稿 | 同事发来的稿子导入成版本线，三方对比后人工合并、双父汇合 |
+| 自动切仓 | 单仓 450 MB 自动封存、自动建下一个仓，用户无感 |
+| 容量护栏 | 90% 提示归档、95% 拒存，避免撞上远端配额 |
+| 归档导出 | 全部分片仓 + 清单 + 校验和，自包含、脱离本程序也能读 |
+| 三种入口 | 命令行、agent（MCP）、本机网页 |
+
+## 快速开始
+
+```bash
+# 1. 初始化（本地仓库，先不接远端）
+docvault init --name "王小明" --email "wxm@example.com"
+
+# 2. 把文档放进工作目录，然后存档
+docvault checkin --note "首次存档" 合同.docx
+
+# 3. 看历史
+docvault log 合同.docx
+
+# 4. 改了之后，让程序自己写说明
+docvault checkin 合同.docx
+
+# 5. 回滚（版本号可只写前 7 位）
+docvault restore 合同.docx 1a2b3c4
+```
+
+默认工作目录取环境变量 `DOCVAULT_ROOT`，未设置则用当前目录。
+
+## 接 Gitee（SaaS 交付形态）
+
+```bash
+export DOCVAULT_TOKEN=你的私人令牌          # 只放环境变量，不落盘
+docvault init --name "王小明" --email "wxm@example.com" \
+  --gitee-user 你的账号 --prefix docs --used-mb 0
+```
+
+- 自动创建私有仓库 `docs-001`；切仓时自动创建 `docs-002`…
+- 账号里已有同名仓库会**直接拒绝**，不会覆盖别人的仓（用 `--prefix` 换个前缀）
+- `--used-mb` 登记账号原有占用：Gitee 的 5 GB 是账号级的，API 查不到已用量
+- 令牌只存在于内存和环境变量，`state.json` 里没有它
+
+## 接 agent（MCP）
+
+```bash
+docvault config        # 打印可直接粘贴的 mcpServers 片段
+```
+
+片段长这样，粘进 WorkBuddy / omp / pi / Claude Desktop 的 MCP 配置即可：
+
+```json
+{
+  "mcpServers": {
+    "docvault": {
+      "command": "D:\\path\\to\\docvault.exe",
+      "args": ["mcp"],
+      "env": { "DOCVAULT_ROOT": "D:\\我的文档" }
+    }
+  }
+}
+```
+
+只依赖 `tools/call`，不用 elicitation / sampling / resources，任何 MCP 客户端都能用。
+写坏内容的操作（回滚、导入、汇合、导出）需要一次性确认令牌。
+
+## 本机页面
+
+```bash
+docvault ui --open        # 默认 127.0.0.1:8787
+```
+
+只绑本机并强制带访问密钥。页面提供：文件列表与未存档标记、版本时间线、
+一键存档、回滚、并行稿对比。**导入外部稿与汇合**需要选本机文件，浏览器拿不到
+路径，因此留在命令行/agent 里做。
+
+## 命令一览
+
+| 命令 | 用途 |
+|---|---|
+| `init` | 初始化工作目录，可选接 Gitee |
+| `checkin [--note]` | 存档，省略说明则自动生成 |
+| `prepare` | 只看会生成什么说明，不写库 |
+| `log` | 文件历史 |
+| `restore` | 回到某个版本（新提交） |
+| `lines` | 列出版本线 |
+| `import` | 导入外部稿为版本线 |
+| `compare` | 三方段落对比（只有A改/只有B改/两边都改） |
+| `merge` | 用最终稿汇合 |
+| `status` | 容量与仓库数 |
+| `sync` | 重试推送 |
+| `mcp` | stdio MCP 服务 |
+| `config` | 打印 MCP 客户端配置 |
+| `ui` | 本机页面 |
+
+## 工作目录结构
+
+```
+我的文档/
+  合同/ 汇报/ …        ← 用户只看到这些
+  .git                 ← 27 字节的指针文件，指向当前分片仓
+  .docvault/
+    state.json         ← 分片状态、作者、容量基线（不含令牌）
+    index.json         ← path → doc_id，丢失可从提交重建
+    repos/docs-001/    ← 每个分片仓的完整仓库目录
+```
+
+## 容量与归档
+
+- 单仓封存阈值 **450 MB = 500 MB 上限 − 50 MB 单文件上限**，保证任何合法文件都放得下
+- 5 GB 是账号总量；到 90% 提示、95% 拒存
+- 删除文件**不释放**容量（git 只增不减），这一点在界面上明示
+- `export_archive` 导出 `shards/<仓名>/` + `MANIFEST.json` + `SHA256SUMS`，每个仓目录都是完整 git 仓库
+
+## 安全
+
+- 私人令牌只从环境变量 `DOCVAULT_TOKEN` 读取，不写 `state.json`、不写日志
+- 有测试锁定：令牌出现在状态文件里就算失败
+- 本机页面绑定 `127.0.0.1` 并校验访问密钥
+- 跨进程写锁：多个 agent 同时打开同一工作目录时不会写坏数据
+
+## 开发
+
+```bash
+go build -o docvault.exe ./cmd/docvault
+go test ./...
+go vet ./...
+```
+
+真实 Gitee 联调（只在设置了环境变量时运行，默认跳过）：
+
+```bash
+DOCVAULT_GITEE_USER=xxx DOCVAULT_GITEE_TOKEN=yyy \
+DOCVAULT_GITEE_REPO=https://gitee.com/xxx/probe.git \
+go test ./internal/store -run Gitee -v
+```
+
+代码结构：
+
+```
+internal/msg      提交信息编码（唯一跨机器存在的元数据）
+internal/store    go-git：直接构造 blob/tree/commit，不依赖工作区索引
+internal/index    path → doc_id，可重建
+internal/doc      docx/xlsx/pptx/txt 段落抽取
+internal/diff     段落级差异（删+加合并为修改）
+internal/note     规则说明 + OpenAI 兼容客户端
+internal/remote   Gitee OpenAPI 建仓
+internal/app      分片、容量、版本线、归档、锁
+internal/mcp      stdio JSON-RPC，10 个工具
+internal/ui       本机页面
+```
+
+## 已知边界
+
+- 不做在线文档（腾讯文档/WPS 云/飞书）的实时采集
+- 不做 docx 自动合并：二进制无法可靠合并，工具只做对比与登记
+- 归档只读挂载尚未实现（导出包本身可直接用 git 读取）
+- 只支持 Windows 10/11 x64 构建；macOS 需要重新编译
