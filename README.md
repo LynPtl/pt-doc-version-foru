@@ -52,6 +52,9 @@ docvault sandbox
 生成一个可丢弃的环境（临时工作区 + 本地裸仓库远端），已经预置两版文件和推送记录，
 可以直接看历史、开页面、试回滚。不联网、不碰真实账号。详见 [docs/沙箱测试.md](docs/沙箱测试.md)。
 
+> 安装脚本分两层：`安装.bat` 只做启动（纯 ASCII，避免 cmd 的代码页问题），
+> 中文界面在 `install.ps1` 里（UTF-8 BOM）。公司禁用 PowerShell 时，直接跑 `docvault install --workspace <目录>`。
+
 ## 手动配置（IT 用）
 
 ```bash
