@@ -402,3 +402,20 @@ func TestSetNoteOverridesDisplayedNote(t *testing.T) {
 		t.Fatalf("重启后说明丢了：%q", log2[0].Note)
 	}
 }
+
+// 页面靠 Stamp 判断「历史有没有变」；存档前后必须不同，否则页面不会自动刷新。
+func TestStampChangesAfterCheckin(t *testing.T) {
+	a, root := newApp(t, Options{})
+	before := a.Stamp()
+	put(t, root, "a.txt", "v1")
+	if _, err := a.Checkin([]string{"a.txt"}, "第一版"); err != nil {
+		t.Fatal(err)
+	}
+	after := a.Stamp()
+	if before == after {
+		t.Fatalf("存档后 Stamp 没变：%q", after)
+	}
+	if again := a.Stamp(); again != after {
+		t.Fatalf("没有新提交时 Stamp 不该变：%q → %q", after, again)
+	}
+}

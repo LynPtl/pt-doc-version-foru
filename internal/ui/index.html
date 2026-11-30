@@ -147,6 +147,8 @@
 <script>
 const key = new URLSearchParams(location.search).get("k") || "";
 let current = null;
+let view = "history";        // history / preview / diff / lines / compare
+let lastStamp = null;
 let capPDF = false;
 let previewAsPDF = true;
 let lastPdfURL = null;
@@ -271,6 +273,7 @@ document.getElementById("sort").onchange = renderFiles;
 
 async function selectFile(path) {
   current = path;
+  view = "history";
   await loadFiles();
   const { versions } = await api("/api/versions?path=" + encodeURIComponent(path));
   const box = document.getElementById("detail");
@@ -373,6 +376,7 @@ async function loadBriefs(path) {
 }
 
 async function showPreview(path, v, prevHash) {
+  view = "preview";
   const box = document.getElementById("detail");
   let pv;
   try {
@@ -605,6 +609,7 @@ function diffItem(c) {
 }
 
 async function showVersionDiff(path, a, b) {
+  view = "diff";
   const box = document.getElementById("detail");
   let changes;
   try {
@@ -635,6 +640,7 @@ async function showVersionDiff(path, a, b) {
 }
 
 async function showLines(path) {
+  view = "lines";
   const box = document.getElementById("detail");
   const { lines } = await api("/api/lines");
   if (!lines.length) { toast("没有并行稿"); return; }
@@ -731,6 +737,7 @@ ${groups.map(section).join("")}
 }
 
 function renderCompare(path, line, changes) {
+  view = "compare";
   const box = document.getElementById("detail");
   const label = { only_a: "只有你改", only_b: "只有对方改", both: "两边都改" };
   const both = changes.filter(c => c.kind === "both").length;
@@ -857,6 +864,32 @@ function esc(s) {
     if (e.key === "ArrowRight") { setW(cur + 24); e.preventDefault(); }
   });
 })();
+
+// 助手在另一个窗口里存了档，这边要能自己发现。
+// 轮询只读仓库 HEAD（/api/stamp），比每次重新列目录便宜得多；
+// 正在看某一版的预览/对比时不打断，只提示一句。
+async function pollStamp() {
+  if (document.hidden) return;
+  let stamp;
+  try {
+    stamp = (await api("/api/stamp")).stamp;
+  } catch (e) { return; }
+  if (lastStamp === null) { lastStamp = stamp; return; }
+  if (stamp === lastStamp) return;
+  lastStamp = stamp;
+  try {
+    await loadStatus();
+    await loadFiles();
+    if (current && view === "history") {
+      await selectFile(current);
+    } else if (view !== "history") {
+      toast("助手那边有新版本，点「刷新」查看");
+    }
+  } catch (e) { /* 轮询失败不打扰用户 */ }
+}
+setInterval(pollStamp, 3000);
+window.addEventListener("focus", pollStamp);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) pollStamp(); });
 
 refresh();
 </script>

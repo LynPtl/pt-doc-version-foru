@@ -83,6 +83,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/docs", s.guard(s.handleDocs))
 	mux.HandleFunc("/api/versions", s.guard(s.handleVersions))
 	mux.HandleFunc("/api/briefs", s.guard(s.handleBriefs))
+	mux.HandleFunc("/api/stamp", s.guard(s.handleStamp))
 	mux.HandleFunc("/api/note", s.guard(s.handleNote))
 	mux.HandleFunc("/api/lines", s.guard(s.handleLines))
 	mux.HandleFunc("/api/preview", s.guard(s.handlePreview))
@@ -209,6 +210,11 @@ func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request) {
 		out = append(out, item{Hash: v.Hash, Time: v.Time.Format("2006-01-02 15:04"), Note: v.Note, Repo: v.Repo, Short: short})
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "versions": out})
+}
+
+// handleStamp 给页面轮询用：只读各仓 HEAD，代价很小。
+func (s *Server) handleStamp(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]any{"ok": true, "stamp": s.app.Stamp()})
 }
 
 // handleBriefs 给时间线上每一版配一句「这版改了什么」。

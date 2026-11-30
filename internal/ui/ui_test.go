@@ -428,3 +428,29 @@ func TestBriefsEndpointToleratesPlainText(t *testing.T) {
 		t.Fatalf("bad body: %s", rec.Body.String())
 	}
 }
+
+func TestStampEndpointTracksHistory(t *testing.T) {
+	s, root := newUI(t)
+	read := func() string {
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/stamp?k="+s.Key(), nil))
+		var out struct {
+			OK    bool   `json:"ok"`
+			Stamp string `json:"stamp"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || !out.OK {
+			t.Fatalf("stamp endpoint: %s", rec.Body.String())
+		}
+		return out.Stamp
+	}
+	first := read()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.app.Checkin([]string{"a.txt"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if second := read(); second == first {
+		t.Fatal("存档后 stamp 没变，页面不会自动刷新")
+	}
+}

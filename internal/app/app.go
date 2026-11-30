@@ -515,6 +515,23 @@ func (a *App) checkinResolved(rel []string, note string) ([]store.Version, error
 	return out, nil
 }
 
+// Stamp 是「历史有没有变」的廉价指纹：各分片仓 HEAD 加当前仓。
+// 页面靠它轮询，不必每次重新列举整个工作目录。
+func (a *App) Stamp() string {
+	var b strings.Builder
+	b.WriteString("active=" + a.st.Active)
+	for _, sh := range a.st.Shards {
+		r := a.repos[sh.Name]
+		if r == nil {
+			continue
+		}
+		if h, ok := r.HeadHash(); ok {
+			b.WriteString("\n" + sh.Name + "=" + h.String())
+		}
+	}
+	return b.String()
+}
+
 // Log 返回某个文件的历史，跨全部分片仓，最新在前。
 func (a *App) Log(path string) ([]store.Version, error) {
 	rp, err := a.relAll([]string{path})
