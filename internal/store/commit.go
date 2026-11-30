@@ -302,3 +302,65 @@ func (r *Repo) HashOfLine(line, mainBranch string) (plumbing.Hash, error) {
 	}
 	return plumbing.ZeroHash, fmt.Errorf("找不到版本线 %s", line)
 }
+
+// syncIndex 把索引重建为当前提交的树。
+//
+// 我们直接用 tree/commit 对象落地（不经过工作区 index），如果不同步索引，
+// `git status` 会显示"所有文档被删除、又全是未跟踪文件"——agent 很容易据此
+// 误判，甚至跑 `git clean -fd` 把真实文档删掉。
+func (r *Repo) syncIndex(tree plumbing.Hash) error {
+	idx := &index.Index{Version: 2}
+	now := time.Now()
+	err := r.walkTree(tree, "", func(path string, mode filemode.FileMode, h plumbing.Hash) {
+		idx.Entries = append(idx.Entries, &index.Entry{
+			Name:       path,
+			Hash:       h,
+			Mode:       mode,
+			CreatedAt:  now,
+			ModifiedAt: now,
+		})
+	})
+	if err != nil {
+		return err
+	}
+	return r.storer.SetIndex(idx)
+}
+
+func (r *Repo) walkTree(h plumbing.Hash, prefix string, fn func(string, filemode.FileMode, plumbing.Hash)) error {
+	t, err := object.GetTree(r.storer, h)
+	if err != nil {
+		return err
+	}
+	for _, e := range t.Entries {
+		path := e.Name
+		if prefix != "" {
+			path = prefix + "/" + e.Name
+		}
+		if e.Mode == filemode.Dir {
+			if err := r.walkTree(e.Hash, path, fn); err != nil {
+				return err
+			}
+			continue
+		}
+		fn(path, e.Mode, e.Hash)
+	}
+	return nil
+}
+
+// ensureExclude 让 .docvault 不出现在 git status 里。
+func (r *Repo) ensureExclude() {
+	dir := filepath.Join(r.gitDir, "info")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+	p := filepath.Join(dir, "exclude")
+	raw, _ := os.ReadFile(p)
+	if bytes.Contains(raw, []byte(".docvault/")) {
+		return
+	}
+	line := ""
+	if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+		line = "\n"
+	}
+	_ = os.WriteFile(p, append(raw, []byte(line+".docvault/\n")...), 0o644)
+}

@@ -159,3 +159,22 @@ func TestMergeUploadClosesLine(t *testing.T) {
 		t.Fatalf("worktree not updated: %q", b)
 	}
 }
+
+func TestImportRejectsWrongExtension(t *testing.T) {
+	s, root := newUI(t)
+	os.WriteFile(filepath.Join(root, "a.docx"), []byte("x"), 0o644)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/checkin?k="+s.Key(), strings.NewReader(`{"paths":["a.docx"]}`)))
+
+	body, ct := multipartBody(map[string]string{"path": "a.docx"}, "file", "同事.txt", "文本内容")
+	req := httptest.NewRequest("POST", "/api/import?k="+s.Key(), body)
+	req.Header.Set("Content-Type", ct)
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != 400 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "扩展名不一致") {
+		t.Fatalf("unhelpful error: %s", rec.Body.String())
+	}
+}

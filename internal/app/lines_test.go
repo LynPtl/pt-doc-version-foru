@@ -136,3 +136,40 @@ func TestMergeLineRejectsUnknownLine(t *testing.T) {
 		t.Fatal("expected error for unknown line")
 	}
 }
+
+// 扩展名不同就是不同文件：不许把 .txt 的内容塞进 .docx 的版本线。
+func TestImportRejectsDifferentExtension(t *testing.T) {
+	a, root := newApp(t, Options{})
+	put(t, root, "合同/a.docx", "x")
+	if _, err := a.Checkin([]string{"合同/a.docx"}, "初稿"); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := a.ImportParallelBytes("合同/a.docx", []byte("同事的文本"), "同事.txt", "")
+	if err == nil || !strings.Contains(err.Error(), "扩展名不一致") {
+		t.Fatalf("expected extension mismatch, got %v", err)
+	}
+}
+
+func TestMergeRejectsDifferentExtension(t *testing.T) {
+	a, root := newApp(t, Options{})
+	put(t, root, "a.txt", "主线")
+	if _, err := a.Checkin([]string{"a.txt"}, "初稿"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ImportParallelBytes("a.txt", []byte("同事改"), "同事.txt", ""); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	lines, _ := a.ListLines()
+	if len(lines) != 1 {
+		t.Fatalf("lines = %+v", lines)
+	}
+
+	_, err := a.MergeLineBytes("a.txt", lines[0].Name, []byte("最终"), "最终.docx", "")
+	if err == nil || !strings.Contains(err.Error(), "扩展名不一致") {
+		t.Fatalf("expected extension mismatch, got %v", err)
+	}
+	if b, _ := os.ReadFile(root + "/a.txt"); string(b) != "主线" {
+		t.Fatalf("file must stay untouched, got %q", b)
+	}
+}
