@@ -63,8 +63,16 @@ func TestTokenNeverWrittenToState(t *testing.T) {
 	}
 }
 
-func TestInitRejectsExistingShardName(t *testing.T) {
-	api := &fakeAPI{existing: map[string]bool{"docs-001": true}}
+// 远端已有 docs-001 时不能再建一个同名/新名的仓库：要么接上它，要么明确报错。
+// 这里用一个连不上的地址，验证"接不上时报清楚、且什么都没建"。
+type offlineAPI struct{ fakeAPI }
+
+func (o *offlineAPI) RepoURL(name string) string {
+	return filepath.Join(os.TempDir(), "docvault-definitely-missing", name+".git")
+}
+
+func TestInitDoesNotCreateWhenRemoteShardExists(t *testing.T) {
+	api := &offlineAPI{fakeAPI{existing: map[string]bool{"docs-001": true}}}
 	_, err := Init(t.TempDir(), Options{
 		Author:   Author{Name: "文员", Email: "c@example.com"},
 		API:      api,
@@ -72,13 +80,13 @@ func TestInitRejectsExistingShardName(t *testing.T) {
 		Token:    "t",
 	})
 	if err == nil {
-		t.Fatal("must refuse to reuse an existing remote repo")
+		t.Fatal("接不上已有仓库时必须报错，不能悄悄另建一条链")
 	}
-	if !strings.Contains(err.Error(), "已经有 docs-001") {
-		t.Fatalf("error must name the collision: %v", err)
+	if !strings.Contains(err.Error(), "docs-001") {
+		t.Fatalf("error must name the shard: %v", err)
 	}
 	if len(api.created) != 0 {
-		t.Fatalf("must not create anything on collision, created=%v", api.created)
+		t.Fatalf("must not create anything, created=%v", api.created)
 	}
 }
 

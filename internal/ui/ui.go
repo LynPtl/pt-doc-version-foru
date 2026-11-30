@@ -152,6 +152,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"shards":     st.Shards,
 		"sealed":     st.Sealed,
 		"pending":    st.Pending,
+		"pullError":  st.PullError,
 		"files":      s.app.Files(),
 	})
 }

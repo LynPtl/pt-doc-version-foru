@@ -96,6 +96,8 @@ type state struct {
 	Active        string  `json:"active"`
 	Shards        []Shard `json:"shards"`
 	Pending       bool    `json:"pending"`
+	LastPull      int64   `json:"last_pull,omitempty"`
+	PullError     string  `json:"pull_error,omitempty"` // 上次自动拉取失败/冲突的原因
 }
 
 // App 是一个工作目录上的完整会话。
@@ -164,17 +166,48 @@ func Init(root string, o Options) (*App, error) {
 		a.notes = generatorFromEnv()
 	}
 
+	joined := false
 	if o.API != nil {
-		if err := a.claimRemoteShard(first); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		names, lerr := a.remoteShardNames(ctx)
+		cancel()
+		if lerr != nil {
+			return nil, fmt.Errorf("读取远端仓库列表失败: %w", lerr)
+		}
+		if len(names) > 0 {
+			// 这个账号下已经有历史（多半是另一台电脑建的）：接上它，不另起一条链。
+			a.st.Shards = make([]Shard, len(names))
+			for i, n := range names {
+				a.st.Shards[i] = Shard{Name: n}
+			}
+			a.st.Active = names[len(names)-1]
+			for _, n := range names {
+				gitDir := filepath.Join(abs, stateDir, reposDir, n)
+				// 本地已经有这个分片仓（状态文件丢了之类）：先复用，别拿远端覆盖本地。
+				if _, err := os.Stat(gitDir); err == nil {
+					if rp, oerr := store.Open(gitDir, abs, n, o.Author); oerr == nil {
+						a.repos[n] = rp
+						continue
+					}
+				}
+				url, auth := a.pushTarget(n)
+				rp, cerr := store.Clone(gitDir, abs, n, o.Author, url, auth)
+				if cerr != nil {
+					return nil, fmt.Errorf("拉取远端仓库 %s 失败: %w", n, cerr)
+				}
+				a.repos[n] = rp
+			}
+			joined = true
+		} else if err := a.claimRemoteShard(first); err != nil {
 			return nil, err
 		}
 		// 顺手测量一次账号占用：Gitee 没有容量字段，只能自己算。
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		_, _ = a.MeasureAccount(ctx)
-		cancel()
+		mctx, mcancel := context.WithTimeout(context.Background(), 20*time.Second)
+		_, _ = a.MeasureAccount(mctx)
+		mcancel()
 	}
 
-	if _, err := a.ensureRepo(first); err != nil {
+	if _, err := a.ensureRepo(a.st.Active); err != nil {
 		return nil, err
 	}
 	ix, err := index.Open(filepath.Join(abs, stateDir, indexFile))
@@ -182,6 +215,11 @@ func Init(root string, o Options) (*App, error) {
 		return nil, err
 	}
 	a.idx = ix
+	if joined {
+		if err := a.mergeIndexFromHistory(); err != nil {
+			return nil, err
+		}
+	}
 	if err := a.saveState(); err != nil {
 		return nil, err
 	}
@@ -249,6 +287,7 @@ func Open(root string) (*App, error) {
 			return nil, err
 		}
 	}
+	a.maybePull()
 	return a, nil
 }
 
@@ -277,7 +316,8 @@ type Status struct {
 	Baseline    int64 // 手工登记的其它仓库占用
 	OthersBytes int64 // 自动实测的其它仓库占用
 	OthersAt    time.Time
-	Measured    bool // 是否已有自动测量结果
+	Measured    bool   // 是否已有自动测量结果
+	PullError   string // 上次自动拉取的问题（远端有新提交但本地也有）
 	Shards      int
 	Sealed      int
 	Pending     bool
@@ -295,6 +335,7 @@ func (a *App) Status() Status {
 		Pending:     a.st.Pending,
 		Baseline:    a.st.BaselineBytes,
 		OthersBytes: a.st.OthersBytes,
+		PullError:   a.st.PullError,
 	}
 	var ours int64
 	for _, sh := range a.st.Shards {
@@ -660,17 +701,33 @@ func (a *App) Sync() error {
 			continue
 		}
 		url, auth := a.pushTarget(sh.Name)
+		// 推之前先确认远端没有本地不知道的提交：真推上去会覆盖掉另一台电脑的版本。
+		ahead, cerr := r.RemoteAhead(url, auth)
+		if cerr != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%s: 检查远端失败: %w", sh.Name, cerr)
+			}
+			continue
+		}
+		if ahead {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%s: 远端有本地没有的提交（可能在另一台电脑上），已拒绝覆盖；先运行 docvault pull", sh.Name)
+			}
+			continue
+		}
 		if err := r.PushWith(url, auth); err != nil && firstErr == nil {
 			firstErr = fmt.Errorf("%s: %w", sh.Name, err)
 		}
 	}
 	if firstErr != nil {
 		a.st.Pending = true
+		a.st.PullError = firstErr.Error()
 		a.saveState()
 		return firstErr
 	}
-	if a.st.Pending {
+	if a.st.Pending || a.st.PullError != "" {
 		a.st.Pending = false
+		a.st.PullError = ""
 		a.saveState()
 	}
 	return nil

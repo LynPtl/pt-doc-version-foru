@@ -58,6 +58,8 @@ func main() {
 		err = cmdStatus(os.Args[2:])
 	case "usage":
 		err = cmdUsage(os.Args[2:])
+	case "pull":
+		err = cmdPull(os.Args[2:])
 	case "sync":
 		err = cmdSync(os.Args[2:])
 	case "mcp":
@@ -103,6 +105,7 @@ func usage() {
   docvault merge   <文件> <线名> <最终稿路径> [--note "说明"]
   docvault status
   docvault usage [--set-used-mb 数字]   （看容量；登记账号里其它仓库的占用）
+  docvault pull          （从远端取回新提交；只在能快进时前进）
   docvault sync
   docvault mcp          （给 agent 调用的 stdio 服务）
   docvault ui [--port 8787] [--no-open]   （本机页面：文件、时间线、回滚；默认自动打开浏览器）
@@ -348,7 +351,11 @@ func cmdStatus(args []string) error {
 	st := a.Status()
 	fmt.Printf("仓库数：%d（已封存 %d）\n", st.Shards, st.Sealed)
 	if st.Pending {
-		fmt.Println("有未推送的提交，运行 docvault sync 重试")
+		if st.PullError != "" {
+			fmt.Println(st.PullError)
+		} else {
+			fmt.Println("有未推送的提交，运行 docvault sync 重试")
+		}
 	}
 	return nil
 }
@@ -439,6 +446,27 @@ func cmdConfig(args []string) error {
 	return enc.Encode(cfg)
 }
 
+func cmdPull(args []string) error {
+	a, err := app.Open(root())
+	if err != nil {
+		return err
+	}
+	n, err := a.Pull()
+	if err != nil {
+		if n > 0 {
+			fmt.Printf("已快进 %d 个分片仓，但有冲突：%v\n", n, err)
+			return err
+		}
+		return err
+	}
+	if n == 0 {
+		fmt.Println("已经是最新的。")
+		return nil
+	}
+	fmt.Printf("已快进 %d 个分片仓。\n", n)
+	return nil
+}
+
 func cmdSync(args []string) error {
 	a, err := app.Open(root())
 	if err != nil {
@@ -467,7 +495,11 @@ func printCapacity(a *app.App) {
 		fmt.Println("      账号里其它文件未测量（未接远端账号）")
 	}
 	if st.Pending {
-		fmt.Println("提示：有未推送的提交，运行 docvault sync 重试")
+		if st.PullError != "" {
+			fmt.Println("提示：" + st.PullError)
+		} else {
+			fmt.Println("提示：有未推送的提交，运行 docvault sync 重试")
+		}
 	}
 }
 

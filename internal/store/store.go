@@ -425,3 +425,95 @@ func samePath(a, b string) bool {
 	}
 	return false
 }
+
+// FetchRefs 从远端取回全部分支到 refs/remotes/origin/*；已是最新不算错误。
+func (r *Repo) FetchRefs(url string, auth transport.AuthMethod) error {
+	return r.fetch(url, auth, []config.RefSpec{"+refs/heads/*:refs/remotes/origin/*"})
+}
+
+func (r *Repo) fetch(url string, auth transport.AuthMethod, specs []config.RefSpec) error {
+	if _, err := r.git.Remote("origin"); err == nil {
+		if err := r.git.DeleteRemote("origin"); err != nil {
+			return fmt.Errorf("重置远端: %w", err)
+		}
+	}
+	rem, err := r.git.CreateRemote(&config.RemoteConfig{Name: "origin", URLs: []string{url}})
+	if err != nil {
+		return fmt.Errorf("配置远端: %w", err)
+	}
+	opts := &git.FetchOptions{RemoteName: "origin", RefSpecs: specs, Force: true}
+	if auth != nil {
+		opts.Auth = auth
+	}
+	if err := rem.Fetch(opts); err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
+		// 远端刚建、还没有任何提交：没什么可拉，也不该挡住首次推送。
+		if errors.Is(err, transport.ErrEmptyRemoteRepository) {
+			return nil
+		}
+		return fmt.Errorf("拉取失败: %w", err)
+	}
+	return nil
+}
+
+// RemoteBranch 返回最近一次 fetch 之后，远端某个分支的哈希。
+func (r *Repo) RemoteBranch(branch string) (plumbing.Hash, bool) {
+	ref, err := r.git.Reference(plumbing.NewRemoteReferenceName("origin", branch), true)
+	if err != nil {
+		return plumbing.Hash{}, false
+	}
+	return ref.Hash(), true
+}
+
+// SyncIndexToHead 让工作区索引跟上当前 HEAD。
+// 拉取之后必须做一次，否则 git status 会把所有文件当成已删除。
+func (r *Repo) SyncIndexToHead() {
+	h, ok := r.HeadHash()
+	if !ok {
+		return
+	}
+	c, err := r.CommitByHash(h.String())
+	if err != nil {
+		return
+	}
+	_ = r.syncIndex(c.TreeHash)
+}
+
+// Clone 把远端已有仓库取到本地（分片仓的存储布局与 Init 一致）。
+func Clone(gitDir, worktree, name string, a Author, url string, auth transport.AuthMethod) (*Repo, error) {
+	if err := os.RemoveAll(gitDir); err != nil {
+		return nil, err
+	}
+	rp, err := Init(gitDir, worktree, name, a)
+	if err != nil {
+		return nil, err
+	}
+	if err := rp.fetch(url, auth, []config.RefSpec{"+refs/heads/*:refs/heads/*"}); err != nil {
+		return nil, err
+	}
+	rp.SyncIndexToHead()
+	return rp, nil
+}
+
+// RemoteAhead 报告远端分支是否有本地没有的提交。
+// 本地推送前用它兜底：go-git 对本地裸仓库不做快进校验，直接覆盖会丢别人提交。
+func (r *Repo) RemoteAhead(url string, auth transport.AuthMethod) (bool, error) {
+	if err := r.FetchRefs(url, auth); err != nil {
+		return false, err
+	}
+	remote, ok := r.RemoteBranch(r.CurrentBranch())
+	if !ok {
+		return false, nil
+	}
+	local, has := r.HeadHash()
+	if !has {
+		return false, nil
+	}
+	if local == remote {
+		return false, nil
+	}
+	anc, err := r.IsAncestor(remote, local)
+	if err != nil {
+		return true, nil // 判断不了就当远端有东西，宁可不推
+	}
+	return !anc, nil
+}

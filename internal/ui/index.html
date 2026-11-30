@@ -126,6 +126,7 @@
   <h1>我的文档</h1>
   <span class="meta" id="usage">加载中…</span>
   <span class="meta" id="dirty"></span>
+  <span class="meta" id="pullerr" style="color:var(--warn)"></span>
   <span class="spacer"></span>
   <button id="save-agent" class="primary" title="复制一段指令，粘贴到助手对话框">让助手存档</button>
   <button id="save-all">直接存档</button>
@@ -238,6 +239,11 @@ async function loadStatus() {
     ? `其中本工具管理的文档占 ${fmt(mine)}，账号里其它文件占 ${fmt(others)}；` +
       "统计时间 " + new Date(s.measuredAt * 1000).toLocaleString()
     : "尚未测量账号占用；接上 Gitee 后会自动统计。";
+  const pullErr = document.getElementById("pullerr");
+  if (pullErr) {
+    pullErr.textContent = s.pullError ? "⚠ 远端有未合并的改动" : "";
+    pullErr.title = s.pullError || "";
+  }
   capPDF = !!s.pdf && !s.pdfBlocked;
   pdfBlocked = !!s.pdfBlocked;
   const syncBtn = document.getElementById("sync-btn");
