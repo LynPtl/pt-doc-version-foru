@@ -1,0 +1,7 @@
+# build artifacts
+/docvault.exe
+/dist/
+*.test
+
+# local runtime state (never commit)
+.docvault/
