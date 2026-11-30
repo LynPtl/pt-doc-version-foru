@@ -256,3 +256,32 @@ func TestSyncPushesToLocalBareRemote(t *testing.T) {
 		t.Fatalf("bare remote has no head: %v", err)
 	}
 }
+
+// 其它仓库的占用只能人工登记；登记后要能持久化并计入账号合计。
+func TestSetBaselinePersistsAndCounts(t *testing.T) {
+	a, root := newApp(t, Options{})
+	put(t, root, "a.txt", "v1")
+	if _, err := a.Checkin([]string{"a.txt"}, "初次"); err != nil {
+		t.Fatal(err)
+	}
+
+	mine := a.Status().UsedBytes
+	if err := a.SetBaseline(320); err != nil {
+		t.Fatalf("SetBaseline: %v", err)
+	}
+
+	a2, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := a2.Status()
+	if st.Baseline != 320<<20 {
+		t.Fatalf("baseline = %d", st.Baseline)
+	}
+	if st.UsedBytes != mine+320<<20 {
+		t.Fatalf("total = %d, want %d", st.UsedBytes, mine+320<<20)
+	}
+	if got := st.UsedBytes - st.Baseline; got != mine {
+		t.Fatalf("our repos = %d, want %d", got, mine)
+	}
+}

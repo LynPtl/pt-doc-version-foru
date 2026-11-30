@@ -235,3 +235,10 @@ func pruneCache(dir string, limit int64) {
 		}
 	}
 }
+
+// SetBaseline 登记账号里不由本程序管理的容量（其它仓库已用 MB）。
+// Gitee 没有容量查询接口，只能由交付时人工盘点后填一次。
+func (a *App) SetBaseline(usedMB int64) error {
+	a.st.BaselineBytes = usedMB << 20
+	return a.saveState()
+}
