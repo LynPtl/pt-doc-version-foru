@@ -4,12 +4,17 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"strings"
 	"text/tabwriter"
+
+	"path/filepath"
+
+	"pt-doc-version-foru/internal/mcp"
 
 	"pt-doc-version-foru/internal/app"
 	"pt-doc-version-foru/internal/remote"
@@ -45,6 +50,10 @@ func main() {
 		err = cmdStatus(os.Args[2:])
 	case "sync":
 		err = cmdSync(os.Args[2:])
+	case "mcp":
+		err = cmdMCP(os.Args[2:])
+	case "config":
+		err = cmdConfig(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -70,6 +79,8 @@ func usage() {
   docvault merge   <文件> <线名> <最终稿路径> [--note "说明"]
   docvault status
   docvault sync
+  docvault mcp          （给 agent 调用的 stdio 服务）
+  docvault config       （打印 MCP 客户端配置片段）
 
 工作目录默认取环境变量 DOCVAULT_ROOT，未设置则用当前目录。
 远端基地址为空时只做本地版本库；每个分片仓推送到 <基地址>/<仓名>.git。
@@ -273,6 +284,38 @@ func cmdStatus(args []string) error {
 		fmt.Println("有未推送的提交，运行 docvault sync 重试")
 	}
 	return nil
+}
+
+func cmdMCP(args []string) error {
+	a, err := app.Open(root())
+	if err != nil {
+		return err
+	}
+	return mcp.Serve(a, os.Stdin, os.Stdout)
+}
+
+func cmdConfig(args []string) error {
+	abs, err := filepath.Abs(root())
+	if err != nil {
+		return err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cfg := map[string]any{
+		"mcpServers": map[string]any{
+			"docvault": map[string]any{
+				"command": exe,
+				"args":    []string{"mcp"},
+				"env":     map[string]string{"DOCVAULT_ROOT": abs},
+			},
+		},
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	return enc.Encode(cfg)
 }
 
 func cmdSync(args []string) error {
