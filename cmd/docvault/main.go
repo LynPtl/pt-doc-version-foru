@@ -12,6 +12,7 @@ import (
 	"text/tabwriter"
 
 	"pt-doc-version-foru/internal/app"
+	"pt-doc-version-foru/internal/remote"
 	"pt-doc-version-foru/internal/store"
 )
 
@@ -72,25 +73,58 @@ func cmdInit(args []string) error {
 	r := fs.String("root", root(), "工作目录")
 	name := fs.String("name", "", "提交者姓名")
 	email := fs.String("email", "", "提交者邮箱")
-	remote := fs.String("remote", "", "远端基地址（可为本地裸仓库目录）")
+	remoteDir := fs.String("remote", "", "本地裸仓库基地址（离线模拟）")
+	giteeUser := fs.String("gitee-user", "", "Gitee 账号名（启用 Gitee 模式，自动建私有仓）")
+	tokenFlag := fs.String("token", "", "私人令牌（优先用环境变量 DOCVAULT_TOKEN）")
+	prefix := fs.String("prefix", app.DefaultPrefix, "分片仓前缀")
+	usedMB := fs.Int64("used-mb", 0, "账号接入前已被占用的容量（MB）")
 	limitMB := fs.Int64("limit-mb", 450, "单仓封存阈值（MB）")
 	fs.Parse(args)
 
 	if *name == "" || *email == "" {
 		return errors.New("必须提供 --name 和 --email（审计里要记录谁改的）")
 	}
+	if *giteeUser != "" && *remoteDir != "" {
+		return errors.New("--gitee-user 与 --remote 只能选一个")
+	}
+
+	token := *tokenFlag
+	if token == "" {
+		token = os.Getenv("DOCVAULT_TOKEN")
+	}
+
+	var api app.RepoAPI
+	if *giteeUser != "" {
+		if token == "" {
+			return errors.New("缺少私人令牌：设置环境变量 DOCVAULT_TOKEN 或传 --token")
+		}
+		api = remote.NewGitee(*giteeUser, token)
+	}
 
 	a, err := app.Init(*r, app.Options{
-		Author:     app.Author{Name: *name, Email: *email},
-		Remote:     *remote,
-		LimitBytes: *limitMB << 20,
+		Author:        app.Author{Name: *name, Email: *email},
+		Remote:        *remoteDir,
+		API:           api,
+		Username:      *giteeUser,
+		Token:         token,
+		Prefix:        *prefix,
+		BaselineBytes: *usedMB << 20,
+		LimitBytes:    *limitMB << 20,
 	})
 	if err != nil {
 		return err
 	}
 	fmt.Printf("已初始化：%s\n当前仓库：%s（封存阈值 %d MB）\n", a.Root(), a.Active(), *limitMB)
-	if *remote != "" {
-		fmt.Printf("远端：%s/<仓名>.git\n", strings.TrimRight(*remote, "/"))
+	switch {
+	case *giteeUser != "":
+		fmt.Printf("远端：Gitee / %s，分片仓自动创建为私有仓库 %s-001…\n", *giteeUser, *prefix)
+	case *remoteDir != "":
+		fmt.Printf("远端：%s/<仓名>.git\n", strings.TrimRight(*remoteDir, "/"))
+	default:
+		fmt.Println("远端：仅本地（未配置远端）")
+	}
+	if *usedMB > 0 {
+		fmt.Printf("已计入账号原有占用：%d MB\n", *usedMB)
 	}
 	fmt.Println("下一步：把文档放进这个目录，然后 docvault checkin --note \"首次存档\" 文件名")
 	return nil
