@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>我的文档 · 存档</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --fg: #1b1b1f; --muted: #6b6b74; --bg: #fbfbfc; --panel: #fff;
+    --border: #e4e4e8; --accent: #2f6feb; --warn: #b45309; --ok: #15803d; --danger: #b91c1c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg: #e8e8ec; --muted: #9a9aa5; --bg: #16161a; --panel: #1e1e24;
+            --border: #2e2e36; --accent: #6f9dff; --warn: #f0b429; --ok: #4ade80; --danger: #f87171; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+         background: var(--bg); color: var(--fg); }
+  header { display: flex; gap: 16px; align-items: baseline; padding: 14px 20px;
+           border-bottom: 1px solid var(--border); background: var(--panel); position: sticky; top: 0; }
+  h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .meta { color: var(--muted); font-size: 13px; }
+  .spacer { flex: 1; }
+  button { font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border);
+           background: var(--panel); color: var(--fg); cursor: pointer; }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.danger:hover { border-color: var(--danger); color: var(--danger); }
+  main { display: grid; grid-template-columns: minmax(260px, 34%) 1fr; height: calc(100vh - 57px); }
+  .list { border-right: 1px solid var(--border); overflow: auto; }
+  .row { padding: 9px 16px; border-bottom: 1px solid var(--border); cursor: pointer; display: flex; gap: 8px; }
+  .row:hover { background: var(--panel); }
+  .row.active { background: var(--panel); box-shadow: inset 3px 0 0 var(--accent); }
+  .row .path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .size { color: var(--muted); font-size: 12px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); margin-top: 6px; }
+  .dot.clean { background: transparent; }
+  .detail { overflow: auto; padding: 0 0 40px; }
+  .detail h2 { font-size: 14px; margin: 0; padding: 14px 20px 10px; font-weight: 600; }
+  .ver { display: flex; gap: 12px; align-items: baseline; padding: 10px 20px; border-top: 1px solid var(--border); }
+  .ver .time { color: var(--muted); font-size: 12px; min-width: 108px; }
+  .ver .note { flex: 1; }
+  .ver .tag { color: var(--muted); font-size: 12px; }
+  .empty { padding: 40px 20px; color: var(--muted); }
+  .bar { padding: 12px 20px; border-bottom: 1px solid var(--border); display: flex; gap: 10px; flex-wrap: wrap; }
+  .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+           background: var(--panel); border: 1px solid var(--border); padding: 8px 14px;
+           border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.12); display: none; max-width: 80vw; }
+  .toast.show { display: block; }
+  .toast.err { color: var(--danger); }
+  .hint { color: var(--muted); font-size: 12px; padding: 0 20px 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>我的文档</h1>
+  <span class="meta" id="usage">加载中…</span>
+  <span class="meta" id="dirty"></span>
+  <span class="spacer"></span>
+  <button id="save-all" class="primary">存档全部改动</button>
+  <button id="refresh">刷新</button>
+</header>
+
+<main>
+  <div class="list" id="files"></div>
+  <div class="detail" id="detail">
+    <div class="empty">左边选一份文件，看它的历史。</div>
+  </div>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const key = new URLSearchParams(location.search).get("k") || "";
+let current = null;
+
+async function api(path, body) {
+  const opt = { headers: { "X-Docvault-Key": key } };
+  if (body !== undefined) {
+    opt.method = "POST";
+    opt.headers["Content-Type"] = "application/json";
+    opt.body = JSON.stringify(body);
+  }
+  const r = await fetch(path, opt);
+  const j = await r.json().catch(() => ({ ok: false, error: "服务返回了无法解析的内容" }));
+  if (!j.ok) throw new Error(j.error || "操作失败");
+  return j;
+}
+
+function toast(msg, isErr) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.className = "toast show" + (isErr ? " err" : "");
+  clearTimeout(t._h);
+  t._h = setTimeout(() => { t.className = "toast"; }, 3200);
+}
+
+async function loadStatus() {
+  const s = await api("/api/status");
+  const used = s.usedMB >= 1024 ? (s.usedMB / 1024).toFixed(2) + " GB" : s.usedMB.toFixed(1) + " MB";
+  const limit = s.limitMB >= 1024 ? (s.limitMB / 1024).toFixed(0) + " GB" : s.limitMB.toFixed(0) + " MB";
+  document.getElementById("usage").textContent = `已用 ${used} / ${limit}`;
+  return s;
+}
+
+async function loadFiles() {
+  const { docs } = await api("/api/docs");
+  const dirty = docs.filter(d => d.changed).length;
+  document.getElementById("dirty").textContent = dirty ? `● ${dirty} 项未存档` : "";
+  const box = document.getElementById("files");
+  box.innerHTML = "";
+  if (!docs.length) {
+    box.innerHTML = '<div class="empty">这个文件夹还是空的。</div>';
+    return;
+  }
+  for (const d of docs) {
+    const el = document.createElement("div");
+    el.className = "row" + (d.path === current ? " active" : "");
+    el.innerHTML = `<span class="dot ${d.changed ? "" : "clean"}"></span>
+      <span class="path">${esc(d.path)}</span>
+      <span class="size">${d.sizeKB.toFixed(0)} KB</span>`;
+    el.onclick = () => selectFile(d.path);
+    box.appendChild(el);
+  }
+}
+
+async function selectFile(path) {
+  current = path;
+  await loadFiles();
+  const { versions } = await api("/api/versions?path=" + encodeURIComponent(path));
+  const box = document.getElementById("detail");
+  box.innerHTML = `<h2>${esc(path)}</h2>
+    <div class="bar">
+      <button id="save-one" class="primary">存档这一版</button>
+      <button id="show-lines" class="danger">看并行稿</button>
+    </div>
+    <div class="hint">回滚不会改写历史：它会作为一次新版本记下来。</div>`;
+
+  document.getElementById("save-one").onclick = async () => {
+    try {
+      const r = await api("/api/checkin", { paths: [path] });
+      toast(r.saved.join("；"));
+      await refresh();
+    } catch (e) { toast(e.message, true); }
+  };
+  document.getElementById("show-lines").onclick = () => showLines(path);
+
+  if (!versions.length) {
+    box.innerHTML += '<div class="empty">还没有版本记录。</div>';
+    return;
+  }
+  for (const v of versions) {
+    const el = document.createElement("div");
+    el.className = "ver";
+    el.innerHTML = `<span class="time">${esc(v.time)}</span>
+      <span class="note">${esc(v.note || "（无说明）")}</span>
+      <span class="tag">${esc(v.short)}</span>`;
+    const btn = document.createElement("button");
+    btn.textContent = "回到这版";
+    btn.onclick = async () => {
+      if (!confirm(`确定回到 ${v.time} 的版本吗？`)) return;
+      try {
+        await api("/api/restore", { path, version: v.hash });
+        toast("已恢复，历史保留");
+        await refresh();
+      } catch (e) { toast(e.message, true); }
+    };
+    el.appendChild(btn);
+    box.appendChild(el);
+  }
+}
+
+async function showLines(path) {
+  const box = document.getElementById("detail");
+  const { lines } = await api("/api/lines");
+  if (!lines.length) { toast("没有并行稿"); return; }
+  box.innerHTML = `<h2>${esc(path)} · 并行稿</h2>`;
+  for (const l of lines) {
+    const el = document.createElement("div");
+    el.className = "ver";
+    el.innerHTML = `<span class="time">${esc(l.updated)}</span>
+      <span class="note">${esc(l.name)}</span>
+      <span class="tag">${l.merged ? "已合并" : "待合并"}</span>`;
+    if (!l.merged) {
+      const btn = document.createElement("button");
+      btn.textContent = "对比";
+      btn.onclick = async () => {
+        try {
+          const r = await api("/api/compare", { path, lineA: "main", lineB: l.name });
+          renderCompare(path, l.name, r.changes);
+        } catch (e) { toast(e.message, true); }
+      };
+      el.appendChild(btn);
+    }
+    box.appendChild(el);
+  }
+  const back = document.createElement("button");
+  back.textContent = "← 返回历史";
+  back.style.margin = "14px 20px";
+  back.onclick = () => selectFile(path);
+  box.appendChild(back);
+}
+
+function renderCompare(path, line, changes) {
+  const box = document.getElementById("detail");
+  const label = { only_a: "只有你改", only_b: "只有对方改", both: "两边都改" };
+  box.innerHTML = `<h2>${esc(path)} · 对比 ${esc(line)}</h2>
+    <div class="hint">合并由你来完成：在 Word 里改好最终稿，然后让助手说「把最终稿合回去」。</div>`;
+  for (const c of changes) {
+    const el = document.createElement("div");
+    el.className = "ver";
+    el.innerHTML = `<span class="time">${label[c.kind] || c.kind}</span>
+      <span class="note">${esc(c.text)}</span>`;
+    box.appendChild(el);
+  }
+}
+
+async function refresh() {
+  try {
+    await loadStatus();
+    await loadFiles();
+    if (current) await selectFile(current);
+  } catch (e) { toast(e.message, true); }
+}
+
+document.getElementById("refresh").onclick = refresh;
+document.getElementById("save-all").onclick = async () => {
+  try {
+    const { docs } = await api("/api/docs?changed=1");
+    const paths = docs.filter(d => d.changed).map(d => d.path);
+    if (!paths.length) { toast("没有需要存档的改动"); return; }
+    const r = await api("/api/checkin", { paths });
+    toast(r.saved.join("；"));
+    await refresh();
+  } catch (e) { toast(e.message, true); }
+};
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+refresh();
+</script>
+</body>
+</html>

@@ -1,0 +1,312 @@
+// Package ui 提供本机页面：列文件、看时间线、回滚、处理并行稿。
+//
+// 只绑定 127.0.0.1，并强制带一次性访问密钥，避免本机其它程序顺手套取数据。
+package ui
+
+import (
+	"crypto/rand"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"pt-doc-version-foru/internal/app"
+)
+
+//go:embed index.html
+var assets embed.FS
+
+// Server 是本机 UI。
+type Server struct {
+	app *app.App
+	key string
+}
+
+// New 构造服务并生成访问密钥。
+func New(a *app.App) *Server {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic("crypto/rand 不可用: " + err.Error())
+	}
+	return &Server{app: a, key: hex.EncodeToString(b[:])}
+}
+
+// Key 返回访问密钥。
+func (s *Server) Key() string { return s.key }
+
+// Listen 在 127.0.0.1 上启动，返回实际地址与关闭函数。
+func (s *Server) Listen(port int) (string, func(), error) {
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return "", nil, err
+	}
+	srv := &http.Server{Handler: s.Handler()}
+	go srv.Serve(ln)
+	addr := ln.Addr().String()
+	url := fmt.Sprintf("http://%s/?k=%s", addr, s.key)
+	return url, func() { srv.Close() }, nil
+}
+
+// Handler 返回带鉴权的路由。
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", s.guard(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		b, err := fs.ReadFile(assets, "index.html")
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(b)
+	}))
+	mux.HandleFunc("/api/status", s.guard(s.handleStatus))
+	mux.HandleFunc("/api/docs", s.guard(s.handleDocs))
+	mux.HandleFunc("/api/versions", s.guard(s.handleVersions))
+	mux.HandleFunc("/api/lines", s.guard(s.handleLines))
+	mux.HandleFunc("/api/checkin", s.guard(s.handleCheckin))
+	mux.HandleFunc("/api/restore", s.guard(s.handleRestore))
+	mux.HandleFunc("/api/import", s.guard(s.handleImport))
+	mux.HandleFunc("/api/compare", s.guard(s.handleCompare))
+	mux.HandleFunc("/api/merge", s.guard(s.handleMerge))
+	return mux
+}
+
+func (s *Server) guard(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		k := r.URL.Query().Get("k")
+		if k == "" {
+			k = r.Header.Get("X-Docvault-Key")
+		}
+		if k != s.key {
+			http.Error(w, "无权访问：请使用启动时打印的链接", http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.Encode(v)
+}
+
+func fail(w http.ResponseWriter, err error) {
+	writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	st := s.app.Status()
+	writeJSON(w, 200, map[string]any{
+		"ok":         true,
+		"active":     st.Active,
+		"shardMB":    float64(st.ShardBytes) / (1 << 20),
+		"usedMB":     float64(st.UsedBytes) / (1 << 20),
+		"limitMB":    float64(st.LimitBytes) / (1 << 20),
+		"shards":     st.Shards,
+		"sealed":     st.Sealed,
+		"pending":    st.Pending,
+		"files":      s.app.Files(),
+	})
+}
+
+func (s *Server) handleDocs(w http.ResponseWriter, r *http.Request) {
+	changed := r.URL.Query().Get("changed") == "1"
+	docs, err := s.app.ListDocs(changed)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	type item struct {
+		Path     string  `json:"path"`
+		SizeKB   float64 `json:"sizeKB"`
+		Modified string  `json:"modified"`
+		Changed  bool    `json:"changed"`
+		Tracked  bool    `json:"tracked"`
+		Note     string  `json:"note"`
+	}
+	out := make([]item, 0, len(docs))
+	for _, d := range docs {
+		out = append(out, item{
+			Path:     d.Path,
+			SizeKB:   float64(d.Size) / 1024,
+			Modified: d.Modified.Format("2006-01-02 15:04"),
+			Changed:  d.Changed,
+			Tracked:  d.Tracked,
+			Note:     d.LastNote,
+		})
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "docs": out})
+}
+
+func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Query().Get("path")
+	if path == "" {
+		fail(w, fmt.Errorf("缺少 path 参数"))
+		return
+	}
+	vs, err := s.app.Log(path)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	type item struct {
+		Hash  string `json:"hash"`
+		Time  string `json:"time"`
+		Note  string `json:"note"`
+		Repo  string `json:"repo"`
+		Short string `json:"short"`
+	}
+	out := make([]item, 0, len(vs))
+	for _, v := range vs {
+		short := v.Hash
+		if len(short) > 7 {
+			short = short[:7]
+		}
+		out = append(out, item{Hash: v.Hash, Time: v.Time.Format("2006-01-02 15:04"), Note: v.Note, Repo: v.Repo, Short: short})
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "versions": out})
+}
+
+func (s *Server) handleLines(w http.ResponseWriter, r *http.Request) {
+	lines, err := s.app.ListLines()
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	type item struct {
+		Name    string `json:"name"`
+		Updated string `json:"updated"`
+		Merged  bool   `json:"merged"`
+	}
+	out := make([]item, 0, len(lines))
+	for _, l := range lines {
+		out = append(out, item{Name: l.Name, Updated: l.Updated.Format("2006-01-02 15:04"), Merged: l.Merged})
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "lines": out})
+}
+
+func (s *Server) handleCheckin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Paths []string `json:"paths"`
+		Note  string   `json:"note"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, err)
+		return
+	}
+	vs, err := s.app.Checkin(req.Paths, req.Note)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	var msgs []string
+	for _, v := range vs {
+		for _, d := range v.Docs {
+			s := v.Hash
+			if len(s) > 7 {
+				s = s[:7]
+			}
+			msgs = append(msgs, d.Path+" → "+s+"："+v.Note)
+		}
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "saved": msgs})
+}
+
+func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path    string `json:"path"`
+		Version string `json:"version"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, err)
+		return
+	}
+	v, err := s.app.Restore(req.Path, req.Version)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "version": v.Hash, "note": v.Note})
+}
+
+func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path       string `json:"path"`
+		SourceFile string `json:"sourceFile"`
+		Base       string `json:"base"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, err)
+		return
+	}
+	v, err := s.app.ImportParallel(req.Path, req.SourceFile, req.Base)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "version": v.Hash})
+}
+
+func (s *Server) handleCompare(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path  string `json:"path"`
+		LineA string `json:"lineA"`
+		LineB string `json:"lineB"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, err)
+		return
+	}
+	if req.LineA == "" {
+		req.LineA = app.MainLine
+	}
+	got, err := s.app.Compare(req.Path, req.LineA, req.LineB)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "changes": got})
+}
+
+func (s *Server) handleMerge(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path      string `json:"path"`
+		Line      string `json:"line"`
+		FinalFile string `json:"finalFile"`
+		Note      string `json:"note"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, err)
+		return
+	}
+	v, err := s.app.MergeLine(req.Path, req.Line, req.FinalFile, req.Note)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "version": v.Hash})
+}
+
+// parsePort 兼容 "0"（随机端口）。
+func parsePort(s string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n < 0 || n > 65535 {
+		return 0
+	}
+	return n
+}
+
+// ParsePort 给 CLI 用。
+func ParsePort(s string) int { return parsePort(s) }
