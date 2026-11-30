@@ -454,3 +454,55 @@ func TestStampEndpointTracksHistory(t *testing.T) {
 		t.Fatal("存档后 stamp 没变，页面不会自动刷新")
 	}
 }
+
+func TestOrphansEndpointPaginates(t *testing.T) {
+	s, root := newUI(t)
+	for _, n := range []string{"a.txt", "b.txt", "c.txt"} {
+		if err := os.WriteFile(filepath.Join(root, n), []byte(n), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.app.Checkin([]string{n}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []string{"a.txt", "b.txt", "c.txt"} {
+		if err := os.Remove(filepath.Join(root, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	read := func(q string) (int, int, []string) {
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/orphans?k="+s.Key()+q, nil))
+		var out struct {
+			Total int `json:"total"`
+			Items []struct {
+				Path    string `json:"path"`
+				Version string `json:"version"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("bad body: %s", rec.Body.String())
+		}
+		var paths []string
+		for _, it := range out.Items {
+			if it.Version == "" {
+				t.Fatalf("缺少版本号: %+v", it)
+			}
+			paths = append(paths, it.Path)
+		}
+		return out.Total, len(out.Items), paths
+	}
+
+	total, n1, _ := read("&size=2&page=1")
+	if total != 3 || n1 != 2 {
+		t.Fatalf("第一页 total=%d n=%d", total, n1)
+	}
+	total, n2, last := read("&size=2&page=2")
+	if total != 3 || n2 != 1 {
+		t.Fatalf("第二页 total=%d n=%d", total, n2)
+	}
+	if len(last) != 1 {
+		t.Fatalf("第二页应为 1 条: %v", last)
+	}
+}

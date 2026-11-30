@@ -612,6 +612,14 @@ func (a *App) Restore(path, version string) (store.Version, error) {
 		}
 	}
 	v, err := a.repos[a.st.Active].CheckinWith([]string{p}, "恢复到 "+short(full)+" 的版本", ids, "restore", carriedFrom)
+	if errors.Is(err, store.ErrNoChange) {
+		// 把删掉的文件恢复到它最新一版时，内容和历史里的一样，没有新提交可写；
+		// 但文件已经被写回工作区，这对用户就是「找回来了」，不该报错。
+		if old, verr := src.VersionByHash(full); verr == nil {
+			return old, a.afterWrite()
+		}
+		return store.Version{}, err
+	}
 	if err != nil {
 		return store.Version{}, err
 	}
@@ -941,7 +949,7 @@ func (a *App) relAll(paths []string) ([]string, error) {
 		if rp == ".." || strings.HasPrefix(rp, ".."+string(filepath.Separator)) {
 			return nil, fmt.Errorf("%w：%s", ErrOutside, p)
 		}
-		rp = filepath.ToSlash(rp)
+		rp = a.canonicalRel(filepath.ToSlash(rp))
 		if seen[rp] {
 			continue
 		}
@@ -949,6 +957,40 @@ func (a *App) relAll(paths []string) ([]string, error) {
 		out = append(out, rp)
 	}
 	return out, nil
+}
+
+// canonicalRel 把路径逐段对齐到磁盘上的真实写法。
+// Windows/macOS 的文件名不分大小写，但索引是精确匹配的：
+// 用户或助手写成 合同.TXT 时，必须落到和 合同.txt 同一个身份上。
+// 路径中不存在的部分原样保留（比如还没建出来的文件）。
+func (a *App) canonicalRel(rel string) string {
+	parts := strings.Split(rel, "/")
+	cur := a.root
+	for i, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		entries, err := os.ReadDir(cur)
+		if err != nil {
+			return strings.Join(parts, "/")
+		}
+		real := ""
+		for _, e := range entries {
+			if e.Name() == part {
+				real = e.Name()
+				break
+			}
+			if real == "" && strings.EqualFold(e.Name(), part) {
+				real = e.Name()
+			}
+		}
+		if real == "" {
+			return strings.Join(parts, "/")
+		}
+		parts[i] = real
+		cur = filepath.Join(cur, real)
+	}
+	return strings.Join(parts, "/")
 }
 
 func (a *App) saveState() error {

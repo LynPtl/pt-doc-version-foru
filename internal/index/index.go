@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 
 	"pt-doc-version-foru/internal/msg"
@@ -22,6 +24,11 @@ type Index struct {
 	mu sync.Mutex
 	m  map[string]string
 }
+
+// foldCase 表示文件系统不分大小写（Windows / macOS）。
+// 索引是精确匹配的，这两个系统上必须额外按大小写不敏感兜底，
+// 否则 合同.txt 和 合同.TXT 会拿到两个 doc_id、历史分叉。
+var foldCase = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
 
 // New 返回空索引。
 func New() *Index { return &Index{m: map[string]string{}} }
@@ -48,6 +55,19 @@ func (ix *Index) Resolve(path string) string {
 	defer ix.mu.Unlock()
 	if id, ok := ix.m[path]; ok {
 		return id
+	}
+	if foldCase {
+		found := ""
+		for k, id := range ix.m {
+			if strings.EqualFold(k, path) {
+				found = id
+				break
+			}
+		}
+		if found != "" {
+			ix.m[path] = found // 顺手把这次的大小写也记住
+			return found
+		}
 	}
 	id := newID()
 	ix.m[path] = id
@@ -112,8 +132,17 @@ func newID() string {
 func (ix *Index) Lookup(path string) (string, bool) {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
-	id, ok := ix.m[path]
-	return id, ok
+	if id, ok := ix.m[path]; ok {
+		return id, true
+	}
+	if foldCase {
+		for k, id := range ix.m {
+			if strings.EqualFold(k, path) {
+				return id, true
+			}
+		}
+	}
+	return "", false
 }
 
 // All 返回映射的副本，用于导出清单。

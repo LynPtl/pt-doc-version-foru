@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/go-git/go-billy/v5/osfs"
@@ -185,7 +187,7 @@ func (r *Repo) Versions(path string) ([]Version, error) {
 			return nil // 用户或其他工具留下的提交，跳过
 		}
 		for _, d := range m.Docs {
-			if d.Path == path {
+			if samePath(d.Path, path) {
 				out = append(out, Version{
 					Hash:        c.Hash.String(),
 					Time:        c.Committer.When,
@@ -234,7 +236,7 @@ func (r *Repo) Restore(path, version string) (Version, error) {
 	var id string
 	if m, perr := msg.Parse(c.Message); perr == nil {
 		for _, d := range m.Docs {
-			if d.Path == path {
+			if samePath(d.Path, path) {
 				id = d.ID
 			}
 		}
@@ -311,7 +313,7 @@ func (r *Repo) lastHash(path string) (string, error) {
 		return "", err
 	}
 	for _, d := range vs[0].Docs {
-		if d.Path == path {
+		if samePath(d.Path, path) {
 			return d.Hash, nil
 		}
 	}
@@ -411,4 +413,15 @@ func (r *Repo) Bytes() (int64, error) {
 		return nil
 	})
 	return total, err
+}
+
+// samePath 在大小写不敏感的文件系统上按折叠比较，其余系统保持精确。
+func samePath(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.EqualFold(a, b)
+	}
+	return false
 }

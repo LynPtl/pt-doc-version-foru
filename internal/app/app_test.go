@@ -419,3 +419,58 @@ func TestStampChangesAfterCheckin(t *testing.T) {
 		t.Fatalf("没有新提交时 Stamp 不该变：%q → %q", after, again)
 	}
 }
+
+// Windows 上文件名不分大小写：同一份文件写成 合同.TXT 也必须落到同一个身份，
+// 否则历史会分叉成两条「首次存档」。
+func TestCheckinIsCaseInsensitive(t *testing.T) {
+	a, root := newApp(t, Options{})
+	put(t, root, "合同.txt", "第一版")
+	if _, err := a.Checkin([]string{"合同.txt"}, "第一版"); err != nil {
+		t.Fatal(err)
+	}
+	put(t, root, "合同.txt", "第二版")
+	if _, err := a.Checkin([]string{"合同.TXT"}, "第二版"); err != nil {
+		t.Fatal(err)
+	}
+	log, err := a.Log("合同.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(log) != 2 {
+		t.Fatalf("大小写不同被当成了另一份文件，历史只有 %d 条", len(log))
+	}
+	if log[0].Docs[0].ID != log[1].Docs[0].ID {
+		t.Fatalf("doc_id 不同：%s vs %s", log[0].Docs[0].ID, log[1].Docs[0].ID)
+	}
+}
+
+// 文件被删掉之后，历史必须还能找回来。
+func TestOrphansListsDeletedFiles(t *testing.T) {
+	a, root := newApp(t, Options{})
+	put(t, root, "报告.txt", "内容")
+	v, err := a.Checkin([]string{"报告.txt"}, "存档一次")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "报告.txt")); err != nil {
+		t.Fatal(err)
+	}
+	orphans, err := a.Orphans()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(orphans) != 1 || orphans[0].Path != "报告.txt" {
+		t.Fatalf("orphans = %+v", orphans)
+	}
+	if orphans[0].LastVersion != v[0].Hash || orphans[0].LastNote != "存档一次" {
+		t.Fatalf("缺少最后一次版本信息: %+v", orphans[0])
+	}
+
+	// 恢复之后就不该再出现在列表里
+	if _, err := a.Restore("报告.txt", v[0].Hash); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := a.Orphans(); len(left) != 0 {
+		t.Fatalf("恢复后仍是孤儿: %+v", left)
+	}
+}

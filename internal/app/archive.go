@@ -213,3 +213,32 @@ func copyTree(src, dst string) error {
 		return out.Close()
 	})
 }
+
+// Orphans 返回「历史里有、工作区里已经不在」的文件。
+// 用户误删、改名之后，历史不会消失，但要在这里找得到。
+func (a *App) Orphans() ([]DocInfo, error) {
+	var out []DocInfo
+	for p, id := range a.idx.All() {
+		if id == "" {
+			continue
+		}
+		abs := filepath.Join(a.root, filepath.FromSlash(p))
+		if _, err := os.Stat(abs); err == nil {
+			continue
+		}
+		d := DocInfo{Path: p, Tracked: true}
+		if vs, err := a.Log(p); err == nil && len(vs) > 0 {
+			d.LastVersion = vs[0].Hash
+			d.LastNote = vs[0].Note
+			d.Modified = vs[0].Time
+		}
+		out = append(out, d)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].Modified.Equal(out[j].Modified) {
+			return out[i].Modified.After(out[j].Modified)
+		}
+		return out[i].Path < out[j].Path
+	})
+	return out, nil
+}
