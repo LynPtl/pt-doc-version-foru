@@ -34,6 +34,18 @@ if ($DryRun) { $cliArgs += "--dry-run" }
 & $exe @cliArgs
 
 Write-Host ""
+& $exe office --check *> $null
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "  提示：装 LibreOffice 后，历史版本的预览会接近原稿（分页、页眉页脚、图表）。"
+    if (-not $DryRun) {
+        $office = Read-Host "  现在装吗？（约 350MB，可跳过）(y/N)"
+        if ($office -match '^(y|Y|是|yes|Yes)$') {
+            & $exe office --install
+        }
+    }
+}
+
+Write-Host ""
 if ($DryRun) {
     Write-Host "  这是预演，没有改动任何文件。"
 } else {

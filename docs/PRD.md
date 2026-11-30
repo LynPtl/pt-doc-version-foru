@@ -564,4 +564,6 @@ repo: docs-011
 
 **预览引擎**：默认内置 HTML 渲染（纯 Go 解析 OOXML，零依赖）；检测到 LibreOffice 时自动升级为 PDF（真排版），转换在本机、按内容哈希缓存（512 MB 上限），失败自动回落 HTML。`soffice` 路径可用 `DOCVAULT_SOFFICE` 指定。
 
+可选引擎的安装路径：`docvault office --install`（winget `TheDocumentFoundation.LibreOffice`，静默安装）/ `--open`（打开官方下载页）/ `--check`（返回码）；随包提供 `安装预览引擎.bat`，`安装.bat` 里也会询问一次。**不静默自动安装**——350 MB 的第三方软件必须用户明确同意，且失败不影响主流程。
+
 **尚未实现**：归档包的只读挂载（`MANIFEST.json` 里已带 doc_id 映射与读取说明，导出包本身可直接用 git 打开）。

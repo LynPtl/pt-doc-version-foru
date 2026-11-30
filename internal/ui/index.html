@@ -296,6 +296,11 @@ async function showPreview(path, v, prevHash) {
     if (pv.truncated) body += '<div class="hint">内容较长，只显示前 300 段。</div>';
   }
 
+  if (!capPDF && !pv.unsupported) {
+    body += '<div class="hint">当前是内置排版预览。装了 LibreOffice 之后会渲染成 PDF' +
+      '（分页、页眉页脚、图表都能还原），一次性约 350 MB：让 IT 运行 docvault office --install。</div>';
+  }
+
   if (lastPdfURL) { URL.revokeObjectURL(lastPdfURL); lastPdfURL = null; }
   if (pdfBlobURL) lastPdfURL = pdfBlobURL;
 

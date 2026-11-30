@@ -11,7 +11,7 @@ import (
 // 回归：安装/卸载入口必须是纯 ASCII + CRLF。cmd.exe 用 OEM 代码页解析 .bat，
 // 中文和制表符会让整行错位，连 "%~dp0" 都会被吞掉（真实踩过）。
 func TestBatchLaunchersAreAsciiAndCRLF(t *testing.T) {
-	for _, name := range []string{"安装.bat", "卸载.bat", "deploy.bat"} {
+	for _, name := range []string{"安装.bat", "卸载.bat", "安装预览引擎.bat", "deploy.bat"} {
 		b, err := os.ReadFile(filepath.Join("..", "..", name))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)

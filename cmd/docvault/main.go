@@ -64,6 +64,8 @@ func main() {
 		err = cmdMCP(os.Args[2:])
 	case "config":
 		err = cmdConfig(os.Args[2:])
+	case "office":
+		err = cmdOffice(os.Args[2:])
 	case "ui":
 		err = cmdUI(os.Args[2:])
 	case "sandbox":
@@ -749,5 +751,72 @@ func cmdSandbox(args []string) error {
 	fmt.Println()
 	fmt.Printf("重置：docvault sandbox --dir %s\n", dir)
 	fmt.Printf("删除：rmdir /s /q %s\n", dir)
+	return nil
+}
+
+const libreOfficeURL = "https://www.libreoffice.org/download/download-libreoffice/"
+
+func cmdOffice(args []string) error {
+	_, opts := splitArgs(args)
+
+	if _, ok := opts["check"]; ok {
+		if p, found := render.FindSoffice(); found {
+			fmt.Println("已安装：" + p)
+			return nil
+		}
+		return errors.New("未安装 LibreOffice（预览将使用内置排版）")
+	}
+
+	if _, ok := opts["open"]; ok {
+		openBrowser(libreOfficeURL)
+		fmt.Println("已在浏览器打开下载页：" + libreOfficeURL)
+		return nil
+	}
+
+	if _, ok := opts["install"]; ok {
+		if p, found := render.FindSoffice(); found {
+			fmt.Println("已经装了：" + p)
+			return nil
+		}
+		winget, err := exec.LookPath("winget")
+		if err != nil {
+			fmt.Println("这台机器没有 winget，改用下载安装：")
+			fmt.Println("  " + libreOfficeURL)
+			openBrowser(libreOfficeURL)
+			return nil
+		}
+		fmt.Println("正在通过 winget 安装 LibreOffice（约 350 MB，可能需要几分钟并弹出管理员确认）…")
+		cmd := exec.Command(winget, "install", "--id", "TheDocumentFoundation.LibreOffice",
+			"-e", "--silent", "--accept-package-agreements", "--accept-source-agreements")
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			fmt.Println("winget 安装失败：" + err.Error())
+			fmt.Println("可以手动下载：" + libreOfficeURL)
+			return nil
+		}
+		if p, found := render.FindSoffice(); found {
+			fmt.Println("安装完成：" + p)
+			fmt.Println("重开一次助手（或 /mcp reload），预览就会切换到 PDF 模式。")
+		} else {
+			fmt.Println("安装命令执行完了，但还没检测到 soffice；可能刚装完需要重开终端，或安装到了非默认位置。")
+			fmt.Println("可以用 DOCVAULT_SOFFICE 指定路径。")
+		}
+		return nil
+	}
+
+	// 状态 + 说明
+	if p, found := render.FindSoffice(); found {
+		fmt.Println("预览引擎：LibreOffice（" + p + "）")
+		fmt.Println("Excel/PPT/Word 的预览会渲染成 PDF，分页、页眉页脚、图表都能还原。")
+		return nil
+	}
+	fmt.Println("预览引擎：内置 HTML（未检测到 LibreOffice）")
+	fmt.Println("内置引擎能显示标题、加粗、表格、图片，但没有分页/页眉页脚/图表等精确排版。")
+	fmt.Println()
+	fmt.Println("装 LibreOffice（约 350 MB，一次性）：")
+	fmt.Println("  docvault office --install   用 winget 自动装")
+	fmt.Println("  docvault office --open      打开官方下载页手动装")
+	fmt.Println("装完用 docvault office --check 验证。")
 	return nil
 }

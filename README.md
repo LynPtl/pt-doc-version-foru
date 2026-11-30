@@ -168,6 +168,17 @@ docvault ui --open        # 默认 127.0.0.1:8787
 | 内置 HTML | 默认，零依赖 | 标题、加粗、字号、颜色、对齐、列表、表格、图片、超链接、分页符 |
 | LibreOffice → PDF | 检测到 `soffice` 时自动启用 | 真排版：分页、页边距、页眉页脚、图表、SmartArt、精确间距 |
 
+安装（约 350 MB，一次性，**不会自动装**，必须明确同意）：
+
+```bat
+安装预览引擎.bat            :: 双击，走 winget 静默安装
+docvault office --install   :: 命令行等价
+docvault office --open      :: 没有 winget 时打开官方下载页
+docvault office --check     :: 验证是否装好（已装返回 0）
+```
+
+`安装.bat` 里也会问一句「现在装吗？（约 350MB，可跳过）」，选 N 就继续用内置渲染。
+
 - 指定路径：`set DOCVAULT_SOFFICE=C:\path\to\soffice.com`
 - 检测位置：环境变量 → PATH → `C:\Program Files\LibreOffice\program\soffice.com`
 - 首次转换约 2–4 秒，结果按内容哈希缓存在 `.docvault\cache\pdf`（上限 512 MB，自动淘汰）
