@@ -24,6 +24,14 @@ import (
 
 const protocolVersion = "2024-11-05"
 
+// serverInstructions 会随 initialize 返回，支持该字段的客户端会把它放进系统提示。
+// 工作目录是用户的文档目录：虽然是 git 仓库，但绝不能在这里跑破坏性 git 命令。
+const serverInstructions = `docvault 管理的是用户的文档目录。它虽然是一个 git 仓库，但请遵守：
+1. 禁止在这个目录里执行任何破坏性 git 命令：git clean、git reset --hard、git checkout -- .、git restore .；
+2. 回滚请使用 restore 工具（或让用户说「回到某版」），不要用 git 命令恢复；
+3. 未存档的新文件在 git 看来是"未跟踪文件"，git clean -fd 会直接删掉用户的真实文档；
+4. 需要看历史用 list_versions，需要对比用 compare，需要合并用 merge_line。`
+
 type request struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -129,6 +137,7 @@ func (s *Server) handle(req request) *response {
 			"protocolVersion": protocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "docvault", "version": "0.1.0"},
+			"instructions":    serverInstructions,
 		})
 	case "notifications/initialized", "notifications/cancelled":
 		return nil

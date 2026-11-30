@@ -327,6 +327,7 @@ repo: docs-011
 - **传输**：STDIO 为主（所有客户端都支持）；可选本地 HTTP（仅 `127.0.0.1`，Bearer token），给不支持 STDIO 的客户端兜底。
 - **单实例守护**：STDIO 是"一个客户端起一个进程"，装了三个 agent 就会同时起三个 exe 抢同一个工作区，git index 会被写坏。设计：第一个进程持有仓库锁并监听本地端口成为 daemon；后续进程检测到已存在实例，转为代理，把 MCP 请求转发给 daemon，自己只做协议翻译。**任何时刻只允许一个进程写 index/worktree。**
 - **不依赖客户端高级能力**：关键路径只用 `tools/call`。确认走 nonce 链接（不用 elicitation），不依赖 sampling / resources / prompts。这样能力最弱的客户端也能跑完整流程。
+- **握手即告警**：`initialize` 的 `instructions` 与 `get_started` 都明确禁止在工作目录执行 `git clean` / `git reset --hard` / `git checkout -- .`，并要求回滚一律走 `restore`。原因：工作区是文档目录，未存档文件在 git 看来是未跟踪文件，一条 `git clean -fd` 就会删除用户真实文档。
 - **note 双来源**：`checkin(paths, note?)`。agent 自己的模型能写说明就自己写并传入（零成本）；不传则由 exe 用本地配置的模型兜底。两条路都支持，不把成本绑死在任何一方的模型上。
 - **配置分发**：`docvault config <client>` 生成对应片段（`mcpServers: { docvault: { command, args, env } }`），抹平 Claude Desktop / WorkBuddy / omp / pi 的字段差异。
 - **弱模型容错**：参数严格校验、错误消息自解释（模型能读懂并自行纠正）、写操作幂等，避免弱模型填错参数后反复重试堆出一串垃圾版本。

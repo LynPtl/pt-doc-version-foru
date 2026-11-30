@@ -140,6 +140,10 @@ docvault config        # 打印可直接粘贴的 mcpServers 片段
 只依赖 `tools/call`，不用 elicitation / sampling / resources，任何 MCP 客户端都能用。
 写坏内容的操作（回滚、导入、汇合、导出）需要一次性确认令牌。
 
+握手时还会下发一段 **server instructions**，要求客户端不要在这个目录执行
+`git clean` / `git reset --hard` / `git checkout -- .`——工作区是用户的文档目录，
+未存档的新文件在 git 看来是"未跟踪"，`git clean -fd` 会直接删掉真实文档。
+
 ## 本机页面
 
 ```bash

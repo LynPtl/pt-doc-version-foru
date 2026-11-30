@@ -23,6 +23,9 @@ type giteeAPI interface {
 	CurrentUser(ctx context.Context) (remote.User, error)
 }
 
+const gitWarning = "\n注意：该工作区虽然是 git 仓库，但禁止在这里执行 git clean / git reset --hard / git checkout -- . 等破坏性命令；" +
+	"回滚请用 restore 工具。未存档的新文件在 git 看来是未跟踪文件，git clean -fd 会删掉用户的真实文档。"
+
 func setupTools() []map[string]any {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	return []map[string]any{
@@ -72,6 +75,7 @@ func (s *Server) handleGetStarted() string {
 	if s.Configured() {
 		fmt.Fprintf(&b, "已经配置好了，工作目录：%s\n", s.app.Root())
 		b.WriteString("可以直接开始：让用户说「把某个文件存一下」，或问「这份文件改过哪些」。\n")
+		b.WriteString(gitWarning)
 		return b.String()
 	}
 
@@ -83,7 +87,8 @@ func (s *Server) handleGetStarted() string {
 	if s.openErr != nil {
 		fmt.Fprintf(&b, "状态：%s\n", s.openErr)
 	}
-	b.WriteString("问清楚后调用 configure。用户已经给出的信息直接用，缺的才问，不要替用户编名字或邮箱。")
+	b.WriteString("问清楚后调用 configure。用户已经给出的信息直接用，缺的才问，不要替用户编名字或邮箱。\n")
+	b.WriteString(gitWarning)
 	return b.String()
 }
 
