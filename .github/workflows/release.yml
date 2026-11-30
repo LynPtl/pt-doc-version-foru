@@ -1,0 +1,46 @@
+name: release
+
+# 打一个 v 开头的标签就自动出一个发布包；用户从 Releases 页面下载 zip，不用 clone。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test
+        run: go test ./...
+
+      - name: Package
+        shell: pwsh
+        run: ./package.ps1 -Version "${{ github.ref_name }}"
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            docvault-windows-x64.zip
+            SHA256SUMS.txt
+          generate_release_notes: true
+
+      - name: Artifact (manual run)
+        if: "!startsWith(github.ref, 'refs/tags/')"
+        uses: actions/upload-artifact@v4
+        with:
+          name: docvault-windows-x64
+          path: |
+            docvault-windows-x64.zip
+            SHA256SUMS.txt

@@ -13,3 +13,5 @@
 
 # build backup
 *.exe~
+/docvault-windows-x64.zip
+/SHA256SUMS.txt
