@@ -64,6 +64,20 @@
                       border: 1px solid var(--border); background: var(--panel); color: var(--fg); }
   .brief { color: var(--muted); font-size: 12px; padding: 0 20px 8px 140px; margin-top: -6px; }
   .brief:empty { display: none; }
+  .diff { padding: 6px 20px 40px; max-width: 1000px; }
+  .dchange { padding: 14px 0; border-top: 1px solid var(--border); }
+  .dchange:first-child { border-top: 0; }
+  .dchange .kind { font-size: 12px; color: var(--muted); margin-bottom: 6px; letter-spacing: .04em; }
+  .dchange .text { line-height: 2; overflow-wrap: anywhere; }
+  .dchange .ctx { color: var(--muted); }
+  .dchange .gap { color: var(--muted); padding: 0 5px; opacity: .7; }
+  ins.w, del.w { border-radius: 3px; padding: 0 2px; text-decoration: none; }
+  ins.w { background: rgba(34,197,94,.22); }
+  del.w { background: rgba(239,68,68,.16); text-decoration: line-through; opacity: .75; }
+  .block-add, .block-del { display: block; padding: 7px 11px; border-radius: 4px; border-left: 3px solid; }
+  .block-add { border-left-color: var(--ok); background: rgba(34,197,94,.08); }
+  .block-del { border-left-color: var(--danger); background: rgba(239,68,68,.07); color: var(--muted); }
+  .dchange button.expand { margin-top: 8px; font-size: 12px; padding: 2px 8px; }
   .para p { margin: 0 0 10px; }
 
   /* 历史版本预览：模拟一页纸 */
@@ -435,6 +449,154 @@ async function showPreview(path, v, prevHash) {
   }
 }
 
+// 段落内部的逐字差异：先把首尾相同的部分剥掉，中间再做 LCS。
+// 中文没有空格，按字比最稳；规模过大时退化为「整段删 + 整段增」。
+function lcsSegs(a, b) {
+  const n = a.length, m = b.length, W = m + 1;
+  const dp = new Uint32Array((n + 1) * W);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i * W + j] = a[i] === b[j]
+        ? dp[(i + 1) * W + j + 1] + 1
+        : Math.max(dp[(i + 1) * W + j], dp[i * W + j + 1]);
+    }
+  }
+  const segs = [];
+  const push = (op, ch) => {
+    const last = segs[segs.length - 1];
+    if (last && last.op === op) last.text += ch;
+    else segs.push({ op, text: ch });
+  };
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) { push("same", a[i]); i++; j++; }
+    else if (dp[(i + 1) * W + j] >= dp[i * W + j + 1]) { push("del", a[i]); i++; }
+    else { push("ins", b[j]); j++; }
+  }
+  while (i < n) push("del", a[i++]);
+  while (j < m) push("ins", b[j++]);
+  return segs;
+}
+
+// 「私有化推理 → 本地化部署」这种会被逐字拆成好几处；
+// 把只隔几个相同字的相邻改动并成一处替换，读起来才像人写的。
+function mergeChangeRuns(segs, maxGap) {
+  const out = [];
+  let i = 0;
+  while (i < segs.length) {
+    if (segs[i].op === "same") { out.push(segs[i]); i++; continue; }
+    let oldT = "", newT = "";
+    while (i < segs.length) {
+      const sg = segs[i];
+      if (sg.op === "same") {
+        const next = segs[i + 1];
+        if ([...sg.text].length <= maxGap && next && next.op !== "same") {
+          oldT += sg.text;
+          newT += sg.text;
+          i++;
+          continue;
+        }
+        break;
+      }
+      if (sg.op === "del") oldT += sg.text;
+      else newT += sg.text;
+      i++;
+    }
+    if (oldT) out.push({ op: "del", text: oldT });
+    if (newT) out.push({ op: "ins", text: newT });
+  }
+  return out;
+}
+
+function inlineSegs(oldS, newS) {
+  const a = [...oldS], b = [...newS];
+  let p = 0;
+  while (p < a.length && p < b.length && a[p] === b[p]) p++;
+  let s = 0;
+  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+  const head = a.slice(0, p).join("");
+  const tail = s ? a.slice(a.length - s).join("") : "";
+  const am = a.slice(p, a.length - s), bm = b.slice(p, a.length - s);
+  let segs = [];
+  if (am.length * bm.length > 2000000) {
+    segs = [{ op: "del", text: am.join("") }, { op: "ins", text: bm.join("") }];
+  } else {
+    segs = lcsSegs(am, bm);
+  }
+  segs = mergeChangeRuns(segs, 4);
+  if (head) segs.unshift({ op: "same", text: head });
+  if (tail) segs.push({ op: "same", text: tail });
+  return segs;
+}
+
+// 相同的长内容只留改动点前后的上下文，中间折成「…」。
+function condense(segs, ctx) {
+  const out = [];
+  segs.forEach((sg, idx) => {
+    if (sg.op !== "same") { out.push(sg); return; }
+    const ch = [...sg.text];
+    if (ch.length <= ctx * 2 + 4) { out.push(sg); return; }
+    if (idx === 0) {
+      out.push({ op: "same", text: ch.slice(0, ctx).join("") }, { op: "gap" });
+    } else if (idx === segs.length - 1) {
+      out.push({ op: "gap" }, { op: "same", text: ch.slice(-ctx).join("") });
+    } else {
+      out.push({ op: "same", text: ch.slice(0, ctx).join("") },
+               { op: "gap" },
+               { op: "same", text: ch.slice(-ctx).join("") });
+    }
+  });
+  return out;
+}
+
+function inlineHTML(oldS, newS) {
+  const segs = condense(inlineSegs(oldS, newS), 26);
+  return segs.map(sg => {
+    if (sg.op === "gap") return '<span class="gap">…</span>';
+    if (sg.op === "same") return '<span class="ctx">' + esc(sg.text) + "</span>";
+    if (sg.op === "del") return '<del class="w">' + esc(sg.text) + "</del>";
+    return '<ins class="w">' + esc(sg.text) + "</ins>";
+  }).join("");
+}
+
+// 整段新增/删除太长时先截断，点「展开」看全文。
+function blockHTML(text, kind) {
+  const cls = kind === "add" ? "block-add" : "block-del";
+  const ch = [...text];
+  const cut = 220;
+  if (ch.length <= cut) {
+    return `<span class="${cls}">${esc(text)}</span>`;
+  }
+  return `<span class="${cls}" data-full="1">${esc(ch.slice(0, cut).join(""))}…</span>` +
+    `<div class="kind">共 ${ch.length} 字</div>` +
+    `<button class="expand" data-full="${esc(text)}">展开全文</button>`;
+}
+
+function diffItem(c) {
+  const el = document.createElement("div");
+  el.className = "dchange";
+  const kind = document.createElement("div");
+  kind.className = "kind";
+  kind.textContent = { add: "新增段落", remove: "删除段落", modify: "修改段落" }[c.kind] || c.kind;
+  el.appendChild(kind);
+  const txt = document.createElement("div");
+  txt.className = "text";
+  if (c.kind === "modify") {
+    txt.innerHTML = inlineHTML(c.old, c.new);
+  } else {
+    txt.innerHTML = blockHTML(c.kind === "add" ? c.new : c.old, c.kind);
+  }
+  const btn = txt.querySelector("button.expand");
+  if (btn) {
+    btn.onclick = () => {
+      txt.querySelector(".block-add, .block-del").textContent = btn.dataset.full;
+      btn.remove();
+    };
+  }
+  el.appendChild(txt);
+  return el;
+}
+
 async function showVersionDiff(path, a, b) {
   const box = document.getElementById("detail");
   let changes;
@@ -444,26 +606,25 @@ async function showVersionDiff(path, a, b) {
     changes = r.changes;
   } catch (e) { toast(e.message, true); return; }
 
-  const label = { add: "新增", remove: "删除", modify: "修改" };
+  const n = { add: 0, remove: 0, modify: 0 };
+  changes.forEach(c => { if (n[c.kind] !== undefined) n[c.kind]++; });
+  const summary = [`修改 ${n.modify}`, `新增 ${n.add}`, `删除 ${n.remove}`]
+    .filter((_, i) => [n.modify, n.add, n.remove][i] > 0).join(" · ");
+
   box.innerHTML = `<h2>${esc(path)} · 这一版改了什么</h2>
-    <div class="bar"><button id="back-top">← 返回历史</button></div>
-    <div class="hint">对比的是上一个版本。回滚请用「回到这版」。</div>`;
+    <div class="bar">
+      <button id="back-top">← 返回历史</button>
+      <span class="meta">${summary || "内容没变"}</span>
+    </div>
+    <div class="hint">对比的是上一个版本。红色是删掉的、绿色是加上的；「…」表示中间没变的部分省略了。</div>
+    <div class="diff" id="difflist"></div>`;
   document.getElementById("back-top").onclick = () => selectFile(path);
   if (!changes.length) {
-    box.innerHTML += '<div class="empty">两版内容相同。</div>';
+    document.getElementById("difflist").innerHTML = '<div class="empty">两版内容相同。</div>';
+    return;
   }
-  for (const c of changes) {
-    const el = document.createElement("div");
-    el.className = "ver";
-    const text = c.kind === "remove" ? c.old : (c.kind === "modify" ? `${c.old} → ${c.new}` : c.new);
-    el.innerHTML = `<span class="time">${label[c.kind] || c.kind}</span><span class="note">${esc(text)}</span>`;
-    box.appendChild(el);
-  }
-  const back = document.createElement("button");
-  back.textContent = "← 返回历史";
-  back.style.margin = "14px 20px";
-  back.onclick = () => selectFile(path);
-  box.appendChild(back);
+  const list = document.getElementById("difflist");
+  changes.forEach(c => list.appendChild(diffItem(c)));
 }
 
 async function showLines(path) {
