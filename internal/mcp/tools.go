@@ -91,6 +91,11 @@ func tools() []map[string]any {
 			}, "path", "line", "final_file"),
 		},
 		{
+			"name":        "open_ui",
+			"description": "打开本机页面：文件列表、版本时间线、回滚、并行稿对比。用户说「打开存档页面」时用。",
+			"inputSchema": schema(map[string]any{"port": map[string]any{"type": "number", "description": "端口，默认 8787"}}),
+		},
+		{
 			"name":        "storage_status",
 			"description": "看容量：当前仓库用了多少、全账号用了多少、还剩多少。",
 			"inputSchema": schema(map[string]any{}),
@@ -239,6 +244,19 @@ func (s *Server) call(name string, args map[string]any) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("已汇合：%s → 第 %s 版，分叉历史保留了。", v.Docs[0].Path, short(v.Hash)), nil
+
+	case "open_ui":
+		port := 8787
+		if v, ok := args["port"]; ok {
+			if n, ok := v.(float64); ok && n > 0 && n < 65536 {
+				port = int(n)
+			}
+		}
+		url, err := s.openUI(port)
+		if err != nil {
+			return "", err
+		}
+		return "已打开：" + url + "\n如果浏览器没弹出，把上面的地址复制到浏览器。", nil
 
 	case "storage_status":
 		st := a.Status()

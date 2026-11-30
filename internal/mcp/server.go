@@ -12,11 +12,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os/exec"
+	"runtime"
 	"sync"
 	"time"
 
 	"pt-doc-version-foru/internal/app"
 	"pt-doc-version-foru/internal/remote"
+	"pt-doc-version-foru/internal/ui"
 )
 
 const protocolVersion = "2024-11-05"
@@ -53,6 +56,8 @@ type Server struct {
 	newAPI   func(user, token string) giteeAPI
 	mu       sync.Mutex
 	confirms map[string]pending
+	uiURL    string
+	uiStop   func()
 }
 
 // New 构造服务（已配置好工作目录）。

@@ -314,6 +314,7 @@ repo: docs-011
 | `compare` | `path, line_a, line_b` | `[{kind: only_a\|only_b\|both, text}]` |
 | `merge_line` | `path, line, final_file, note, confirm_token?` | `{version, time, merged_line}` |
 | `storage_status` | — | `{used_mb, quota_mb, active_mb, sealed_count, state}` |
+| `open_ui` | `port?` | 启动/复用本机页面并返回地址（含访问密钥） |
 | `export_archive` | `dest_dir, confirm_token?` | `{path, size_mb, repos, manifest}` |
 
 `storage_status.state` ∈ `ok / warn / critical / full`，文案直接给业务语言：「已用 3.8 GB / 5 GB，空间还算宽裕」「快满了，建议导出归档」。
@@ -537,7 +538,7 @@ repo: docs-011
 | M1.5 | 完成 | Gitee provider：自动建私有仓、前缀冲突拒绝、`--used-mb` 基线、令牌只存内存 |
 | M2 | 完成 | docx/xlsx/pptx/txt 段落抽取、段落级 diff、规则说明兜底、OpenAI 兼容生成、`prepare` 预填、`checkin` 省略说明时逐文件生成 |
 | M3 | 完成 | 版本线（导入外部稿、三方段落对比、人工合并、双父汇合提交）、`lines`/`import`/`compare`/`merge` 命令 |
-| M4 | 完成 | MCP 10 工具、stdio JSON-RPC、一次性确认令牌、`config` 生成客户端片段 |
+| M4 | 完成 | MCP 11 工具、stdio JSON-RPC、一次性确认令牌、`config` 生成客户端片段 |
 | M5 | 基本完成 | 本机页面（文件/时间线/存档/回滚/并行稿对比）、归档导出；归档只读挂载未做 |
 | M6 | 完成 | agent 引导配置：未初始化即可连接、`get_started`/`configure`、配置后即时解锁、`doctor` 自检 |
 | M7 | 完成 | 一键安装：自动写入 pi/Claude/omp 的 MCP 配置、备份、拒绝破坏非法 JSON、`安装.bat`；仓库级 git 身份 |
