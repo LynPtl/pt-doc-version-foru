@@ -5,3 +5,8 @@
 
 # local runtime state (never commit)
 .docvault/
+
+# credentials — 令牌只允许存在于环境变量 DOCVAULT_TOKEN
+*.token
+.env
+.env.*

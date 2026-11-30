@@ -342,8 +342,13 @@ func (r *Repo) AllDocs() ([]msg.Doc, error) {
 }
 
 // Push 把本地分支推送到远端；已是最新不算失败。
-// url 可以是 https 地址、本地裸仓库路径或 file:// 路径——测试用本地裸仓库。
+// url 可以是 https 地址、本地裸仓库路径或 file:// 路径。
 func (r *Repo) Push(url string) error {
+	return r.PushWith(url, nil)
+}
+
+// PushWith 带认证推送，HTTPS 环境下 Gitee/GitHub 用用户名 + 私人令牌。
+func (r *Repo) PushWith(url string, auth transport.AuthMethod) error {
 	if _, err := r.git.Remote("origin"); err == nil {
 		if err := r.git.DeleteRemote("origin"); err != nil {
 			return fmt.Errorf("重置远端: %w", err)
@@ -353,7 +358,11 @@ func (r *Repo) Push(url string) error {
 	if err != nil {
 		return fmt.Errorf("配置远端: %w", err)
 	}
-	err = rem.Push(&git.PushOptions{RefSpecs: []config.RefSpec{"refs/heads/*:refs/heads/*"}})
+	opts := &git.PushOptions{RefSpecs: []config.RefSpec{"refs/heads/*:refs/heads/*"}}
+	if auth != nil {
+		opts.Auth = auth
+	}
+	err = rem.Push(opts)
 	if errors.Is(err, git.NoErrAlreadyUpToDate) {
 		return nil
 	}

@@ -2,6 +2,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,8 +12,12 @@ import (
 	"strings"
 	"time"
 
+	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
+	"github.com/go-git/go-git/v5/plumbing/transport"
+
 	"pt-doc-version-foru/internal/index"
 	"pt-doc-version-foru/internal/msg"
+	"pt-doc-version-foru/internal/remote"
 	"pt-doc-version-foru/internal/store"
 )
 
@@ -24,6 +29,8 @@ var (
 	ErrOutside = errors.New("该文件不在「我的文档」里，无法存档")
 	// ErrNoShard 表示没有可写入的分片仓。
 	ErrNoShard = errors.New("找不到可写入的仓库")
+	// ErrShardNameTaken 表示远端已有同名仓库，不能覆盖。
+	ErrShardNameTaken = errors.New("远端已有同名仓库")
 )
 
 const (
@@ -36,13 +43,27 @@ const (
 	DefaultLimitBytes int64 = (500 - 50) << 20
 	// DefaultRepo 是第一个分片仓的名字。
 	DefaultRepo = "docs-001"
+	// DefaultPrefix 是分片仓的默认前缀。
+	DefaultPrefix = "docs"
 )
 
 // Options 是初始化参数。
 type Options struct {
-	Author     Author
-	Remote     string // 远端基地址；分片仓地址 = Remote/<name>.git，留空则只做本地
-	LimitBytes int64
+	Author        Author
+	Remote        string // 本地裸仓库基地址（离线模拟）；与 API 二选一
+	API           RepoAPI
+	Username      string // 托管平台账号名，仅用于展示与 URL
+	Token         string // 私人令牌，只存在于内存，绝不落盘
+	LimitBytes    int64
+	BaselineBytes int64  // 账号在接入前已被占用的容量
+	Prefix        string // 分片仓前缀，默认 docs
+}
+
+// RepoAPI 是托管平台的建仓能力，便于测试注入。
+type RepoAPI interface {
+	ListRepos(ctx context.Context) (map[string]bool, error)
+	CreateRepo(ctx context.Context, name string, private bool) error
+	RepoURL(name string) string
 }
 
 // Shard 是一个物理分片仓的元数据。
@@ -52,12 +73,16 @@ type Shard struct {
 }
 
 type state struct {
-	Author     Author  `json:"author"`
-	Remote     string  `json:"remote,omitempty"`
-	LimitBytes int64   `json:"limit_bytes"`
-	Active     string  `json:"active"`
-	Shards     []Shard `json:"shards"`
-	Pending    bool    `json:"pending"`
+	Author        Author  `json:"author"`
+	Provider      string  `json:"provider"` // local / gitee
+	Username      string  `json:"username,omitempty"`
+	Remote        string  `json:"remote,omitempty"`
+	LimitBytes    int64   `json:"limit_bytes"`
+	BaselineBytes int64   `json:"baseline_bytes,omitempty"`
+	Prefix        string  `json:"prefix,omitempty"`
+	Active        string  `json:"active"`
+	Shards        []Shard `json:"shards"`
+	Pending       bool    `json:"pending"`
 }
 
 // App 是一个工作目录上的完整会话。
@@ -66,6 +91,8 @@ type App struct {
 	st    state
 	idx   *index.Index
 	repos map[string]*store.Repo
+	api   RepoAPI
+	token string
 }
 
 // Init 在工作目录上建立第一个分片仓与本地状态。
@@ -81,15 +108,35 @@ func Init(root string, o Options) (*App, error) {
 		return nil, err
 	}
 
-	st := state{
-		Author:     o.Author,
-		Remote:     o.Remote,
-		LimitBytes: o.LimitBytes,
-		Active:     DefaultRepo,
-		Shards:     []Shard{{Name: DefaultRepo}},
+	prefix := o.Prefix
+	if prefix == "" {
+		prefix = DefaultPrefix
 	}
-	a := &App{root: abs, st: st, repos: map[string]*store.Repo{}}
-	if _, err := a.ensureRepo(DefaultRepo); err != nil {
+	first := fmt.Sprintf("%s-001", prefix)
+
+	st := state{
+		Author:        o.Author,
+		Remote:        o.Remote,
+		LimitBytes:    o.LimitBytes,
+		BaselineBytes: o.BaselineBytes,
+		Prefix:        prefix,
+		Active:        first,
+		Shards:        []Shard{{Name: first}},
+	}
+	if o.API != nil {
+		st.Provider = "gitee"
+		st.Username = o.Username
+	}
+
+	a := &App{root: abs, st: st, repos: map[string]*store.Repo{}, api: o.API, token: o.Token}
+
+	if o.API != nil {
+		if err := a.claimRemoteShard(first); err != nil {
+			return nil, err
+		}
+	}
+
+	if _, err := a.ensureRepo(first); err != nil {
 		return nil, err
 	}
 	ix, err := index.Open(filepath.Join(abs, stateDir, indexFile))
@@ -121,7 +168,10 @@ func Open(root string) (*App, error) {
 		}
 		recovered = true
 	}
-	a := &App{root: abs, st: st, repos: map[string]*store.Repo{}}
+	a := &App{root: abs, st: st, repos: map[string]*store.Repo{}, token: os.Getenv("DOCVAULT_TOKEN")}
+	if st.Provider == "gitee" && a.token != "" {
+		a.api = remote.NewGitee(st.Username, a.token)
+	}
 	for _, s := range st.Shards {
 		if _, err := a.ensureRepo(s.Name); err != nil {
 			return nil, err
@@ -169,6 +219,7 @@ type Status struct {
 	ShardBytes int64
 	UsedBytes  int64
 	LimitBytes int64
+	Baseline   int64
 	Shards     int
 	Sealed     int
 	Pending    bool
@@ -181,6 +232,8 @@ func (a *App) Status() Status {
 		LimitBytes: a.st.LimitBytes,
 		Shards:     len(a.st.Shards),
 		Pending:    a.st.Pending,
+		UsedBytes:  a.st.BaselineBytes,
+		Baseline:   a.st.BaselineBytes,
 	}
 	for _, sh := range a.st.Shards {
 		r := a.repos[sh.Name]
@@ -335,7 +388,10 @@ func (a *App) Restore(path, version string) (store.Version, error) {
 
 // Sync 把尚未推送的分片仓推到远端。
 func (a *App) Sync() error {
-	if a.st.Remote == "" {
+	if a.st.Provider == "gitee" && a.token == "" {
+		return errors.New("缺少私人令牌：请设置环境变量 DOCVAULT_TOKEN")
+	}
+	if a.st.Remote == "" && a.api == nil {
 		return nil
 	}
 	var firstErr error
@@ -344,7 +400,8 @@ func (a *App) Sync() error {
 		if r == nil {
 			continue
 		}
-		if err := r.Push(a.remoteURL(sh.Name)); err != nil && firstErr == nil {
+		url, auth := a.pushTarget(sh.Name)
+		if err := r.PushWith(url, auth); err != nil && firstErr == nil {
 			firstErr = fmt.Errorf("%s: %w", sh.Name, err)
 		}
 	}
@@ -358,6 +415,17 @@ func (a *App) Sync() error {
 		a.saveState()
 	}
 	return nil
+}
+
+// pushTarget 返回分片仓的推送地址与认证方式。
+func (a *App) pushTarget(name string) (string, transport.AuthMethod) {
+	if a.api != nil {
+		if a.st.Username != "" && a.token != "" {
+			return a.api.RepoURL(name), &githttp.BasicAuth{Username: a.st.Username, Password: a.token}
+		}
+		return a.api.RepoURL(name), nil
+	}
+	return a.remoteURL(name), nil
 }
 
 func (a *App) remoteURL(name string) string {
@@ -386,9 +454,13 @@ func (a *App) rollShard() error {
 			a.st.Shards[i].Sealed = true
 		}
 	}
+	prefix := a.st.Prefix
+	if prefix == "" {
+		prefix = DefaultPrefix
+	}
 	next := ""
 	for n := len(a.st.Shards) + 1; ; n++ {
-		cand := fmt.Sprintf("docs-%03d", n)
+		cand := fmt.Sprintf("%s-%03d", prefix, n)
 		if _, err := os.Stat(filepath.Join(a.root, stateDir, reposDir, cand)); os.IsNotExist(err) {
 			next = cand
 			break
@@ -399,11 +471,37 @@ func (a *App) rollShard() error {
 	if _, err := a.ensureRepo(next); err != nil {
 		return err
 	}
+	if a.api != nil {
+		if err := a.api.CreateRepo(context.Background(), next, true); err != nil && !errors.Is(err, remote.ErrExists) {
+			return fmt.Errorf("创建远端仓库 %s 失败: %w", next, err)
+		}
+	} else if a.st.Provider == "gitee" {
+		return errors.New("缺少私人令牌：请设置环境变量 DOCVAULT_TOKEN 后重试")
+	}
 	return a.saveState()
 }
 
+// claimRemoteShard 在初始化时占用第一个远端仓库；已存在则要求换前缀，绝不覆盖。
+func (a *App) claimRemoteShard(name string) error {
+	if a.api == nil {
+		return nil
+	}
+	ctx := context.Background()
+	existing, err := a.api.ListRepos(ctx)
+	if err != nil {
+		return fmt.Errorf("读取远端仓库列表失败: %w", err)
+	}
+	if existing[name] {
+		return fmt.Errorf("%w：账号里已经有 %s，请换一个前缀（--prefix）", ErrShardNameTaken, name)
+	}
+	if err := a.api.CreateRepo(ctx, name, true); err != nil && !errors.Is(err, remote.ErrExists) {
+		return fmt.Errorf("创建远端仓库 %s 失败: %w", name, err)
+	}
+	return nil
+}
+
 func (a *App) syncBestEffort() error {
-	if a.st.Remote == "" {
+	if a.st.Remote == "" && a.api == nil {
 		return nil
 	}
 	if err := a.Sync(); err != nil {
@@ -575,6 +673,9 @@ func recoverState(root string, limit int64) (state, error) {
 	sort.Strings(names)
 
 	st := state{LimitBytes: limit}
+	if i := strings.LastIndex(names[0], "-"); i > 0 {
+		st.Prefix = names[0][:i]
+	}
 	for _, n := range names {
 		r, err := store.Open(filepath.Join(dir, n), root, n, Author{})
 		if err != nil {

@@ -1,0 +1,111 @@
+package app
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+type fakeAPI struct {
+	existing map[string]bool
+	created  []string
+}
+
+func (f *fakeAPI) ListRepos(context.Context) (map[string]bool, error) {
+	if f.existing == nil {
+		f.existing = map[string]bool{}
+	}
+	return f.existing, nil
+}
+
+func (f *fakeAPI) CreateRepo(_ context.Context, name string, private bool) error {
+	f.created = append(f.created, name)
+	f.existing[name] = true
+	return nil
+}
+
+func (f *fakeAPI) RepoURL(name string) string {
+	return "https://gitee.com/acme/" + name + ".git"
+}
+
+// 令牌是最高级别的秘密：它只允许存在于内存和环境变量，绝不进本地状态。
+func TestTokenNeverWrittenToState(t *testing.T) {
+	root := t.TempDir()
+	api := &fakeAPI{}
+	if _, err := Init(root, Options{
+		Author:   Author{Name: "文员", Email: "c@example.com"},
+		API:      api,
+		Username: "acme",
+		Token:    "SECRET-TOKEN-XYZ",
+		Prefix:   "docs",
+	}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+
+	b, err := os.ReadFile(filepath.Join(root, ".docvault", "state.json"))
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	if strings.Contains(string(b), "SECRET-TOKEN-XYZ") {
+		t.Fatalf("token leaked into state.json:\n%s", b)
+	}
+	if !strings.Contains(string(b), "acme") {
+		t.Fatalf("username should be recorded for display: %s", b)
+	}
+}
+
+func TestInitRejectsExistingShardName(t *testing.T) {
+	api := &fakeAPI{existing: map[string]bool{"docs-001": true}}
+	_, err := Init(t.TempDir(), Options{
+		Author:   Author{Name: "文员", Email: "c@example.com"},
+		API:      api,
+		Username: "acme",
+		Token:    "t",
+	})
+	if err == nil {
+		t.Fatal("must refuse to reuse an existing remote repo")
+	}
+	if !strings.Contains(err.Error(), "已经有 docs-001") {
+		t.Fatalf("error must name the collision: %v", err)
+	}
+	if len(api.created) != 0 {
+		t.Fatalf("must not create anything on collision, created=%v", api.created)
+	}
+}
+
+func TestRollCreatesRemoteShard(t *testing.T) {
+	api := &fakeAPI{}
+	root := t.TempDir()
+	a, err := Init(root, Options{
+		Author:     Author{Name: "文员", Email: "c@example.com"},
+		API:        api,
+		Username:   "acme",
+		Token:      "t",
+		LimitBytes: 2048,
+	})
+	if err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	if len(api.created) != 1 || api.created[0] != "docs-001" {
+		t.Fatalf("first shard not created remotely: %v", api.created)
+	}
+
+	put(t, root, "big.docx", blob(8000))
+	if _, err := a.Checkin([]string{"big.docx"}, "大文件"); err != nil {
+		t.Fatalf("Checkin: %v", err)
+	}
+	if a.Active() != "docs-002" {
+		t.Fatalf("active = %s", a.Active())
+	}
+	found := false
+	for _, n := range api.created {
+		if n == "docs-002" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("roll must create docs-002 remotely, created=%v", api.created)
+	}
+}
