@@ -89,7 +89,8 @@
   <span class="meta" id="usage">加载中…</span>
   <span class="meta" id="dirty"></span>
   <span class="spacer"></span>
-  <button id="save-all" class="primary">存档全部改动</button>
+  <button id="save-agent" class="primary" title="复制一段指令，粘贴到助手对话框">让助手存档</button>
+  <button id="save-all">直接存档</button>
   <button id="sync-btn" title="把还没上传的版本推到 Gitee" style="display:none">上传未同步</button>
   <button id="refresh">刷新</button>
 </header>
@@ -110,6 +111,33 @@ let current = null;
 let capPDF = false;
 let previewAsPDF = true;
 let lastPdfURL = null;
+
+async function copyPrompt(text, label) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("已复制" + (label ? "：" + label : "") + "，去助手粘贴即可");
+    return true;
+  } catch (e) { /* 回退到 execCommand */ }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+  ta.remove();
+  if (ok) { toast("已复制，去助手粘贴即可"); return true; }
+  toast("浏览器不让复制，请手动选中这段文字：" + text.slice(0, 60) + "…", true);
+  return false;
+}
+
+function checkinPrompt(paths) {
+  return "请用 docvault 的 checkin 工具存档下面这些文件，" +
+    "版本说明按文件里的实际改动写（一句话、业务语言，不要照抄文件名，不要写「修改了文件」这种空话）。" +
+    "拿不准改了什么就先调用 preview_version 看上一版再写说明。\n" +
+    paths.map(p => "- " + p).join("\n");
+}
 
 async function apiForm(path, formData) {
   const r = await fetch(path, { method: "POST", body: formData, headers: { "X-Docvault-Key": key } });
@@ -310,6 +338,7 @@ async function showPreview(path, v, prevHash) {
       <button id="dl" class="primary">下载这一版</button>
       ${prevHash ? '<button id="diff-prev">与上一版对比</button>' : ""}
       ${capPDF ? '<button id="toggle-view"></button>' : ""}
+      <button id="explain">让助手解释这版</button>
       <button id="back">返回历史</button>
     </div>
     ${body}`;
@@ -319,6 +348,10 @@ async function showPreview(path, v, prevHash) {
       "&path=" + encodeURIComponent(path) + "&version=" + encodeURIComponent(v.hash);
   };
   document.getElementById("back").onclick = () => selectFile(path);
+  document.getElementById("explain").onclick = () => copyPrompt(
+    "请说明 docvault 里 " + path + " 第 " + v.hash.slice(0, 7) +
+    " 版相比上一版到底改了什么，用三句话以内的业务语言，不要提文件名和版本号。",
+    "解释指令");
   if (capPDF) {
     const t = document.getElementById("toggle-view");
     t.textContent = previewAsPDF ? "看 HTML 版" : "看排版版";
@@ -380,6 +413,14 @@ async function showLines(path) {
           renderCompare(path, l.name, r.changes);
         } catch (e) { toast(e.message, true); }
       };
+
+      const copyBtn = document.createElement("button");
+      copyBtn.textContent = "让助手对比";
+      copyBtn.onclick = () => copyPrompt(
+        "请对比 docvault 里 " + path + " 的主线稿和版本线 " + l.name +
+        "，按「只有我改 / 只有他改 / 两边都改」三类列出来，每类最多五段，最后提醒我合并这一步要我自己做。",
+        "对比指令");
+      el.appendChild(copyBtn);
 
       // 合并：浏览器的限制是拿不到路径，所以选文件后上传内容
       const mergeBtn = document.createElement("button");
@@ -445,6 +486,15 @@ async function syncNow() {
   } catch (e) { toast(e.message, true); }
 }
 document.getElementById("sync-btn").onclick = syncNow;
+
+document.getElementById("save-agent").onclick = async () => {
+  try {
+    const { docs } = await api("/api/docs?changed=1");
+    const paths = docs.filter(d => d.changed).map(d => d.path);
+    if (!paths.length) { toast("没有需要存档的改动"); return; }
+    await copyPrompt(checkinPrompt(paths), "存档指令");
+  } catch (e) { toast(e.message, true); }
+};
 
 document.getElementById("save-all").onclick = async () => {
   try {
