@@ -316,3 +316,22 @@ func TestPDFEndpoint(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusReportsAccountQuota(t *testing.T) {
+	s, _ := newUI(t)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/status?k="+s.Key(), nil))
+	var st struct {
+		QuotaMB float64 `json:"quotaMB"`
+		LimitMB float64 `json:"limitMB"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatalf("bad json: %v", err)
+	}
+	if st.QuotaMB != 5120 {
+		t.Fatalf("quotaMB = %v, want 5120", st.QuotaMB)
+	}
+	if st.LimitMB != 450 {
+		t.Fatalf("limitMB = %v, want 450", st.LimitMB)
+	}
+}
