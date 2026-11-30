@@ -345,6 +345,17 @@ repo: docs-011
 - 令牌优先级：环境变量 `DOCVAULT_TOKEN` > 参数传入；无论哪条路都不落盘、不回显。
 - 配套 `docvault doctor`：一行一条地打印「是否配置 / 工作目录 / 仓库数 / 容量 / 令牌 / 已登记文件」，供 agent 或 IT 排障。
 
+### FR-14 一键安装（不碰 JSON）
+
+目标：第二步不能是"打开 agent 配置、粘贴 JSON"——对文员来说这是劝退点。
+
+- `docvault install` 自动检测已安装的助手（Pi、Claude Desktop、omp），把 docvault 写进其 `mcpServers`。
+- **只增不改**：保留用户已有的其它 server；同名条目且配置一致时不动；写前备份为 `<文件>.bak-时间戳`。
+- 现有配置不是合法 JSON 时**拒绝改写**并明确报错，绝不为了装自己破坏别人的配置。
+- 检测不到任何已知助手时，在 exe 旁边生成 `mcp-config.json`，由 IT 贴一次。
+- 随包提供 `安装.bat`：双击 → 回车 → 完成，文员不需要看命令行。
+- 身份只写**仓库级** `git config`（`.docvault/repos/<仓名>/config`），**不碰全局 `.gitconfig`**，有测试锁定。
+
 ## 6. 交互
 
 ### 入口分工
@@ -529,6 +540,7 @@ repo: docs-011
 | M4 | 完成 | MCP 10 工具、stdio JSON-RPC、一次性确认令牌、`config` 生成客户端片段 |
 | M5 | 基本完成 | 本机页面（文件/时间线/存档/回滚/并行稿对比）、归档导出；归档只读挂载未做 |
 | M6 | 完成 | agent 引导配置：未初始化即可连接、`get_started`/`configure`、配置后即时解锁、`doctor` 自检 |
+| M7 | 完成 | 一键安装：自动写入 pi/Claude/omp 的 MCP 配置、备份、拒绝破坏非法 JSON、`安装.bat`；仓库级 git 身份 |
 
 **已用真实账号验证**：令牌鉴权、自动建私有仓、推送与幂等重推、前缀冲突拒绝、封存后自动切仓并建新仓、令牌未写入 `state.json`。
 

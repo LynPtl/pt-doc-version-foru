@@ -22,22 +22,11 @@
 
 给非技术用户的路径只有三步，配置全由 agent 问出来：
 
-1. 把 `docvault.exe` 放到一个固定位置（例如 `D:\tools\docvault.exe`）。
-2. 打开 agent 的 MCP 配置，粘贴一段（`DOCVAULT_ROOT` 指向一个**还不存在**的文件夹也可以）：
-
-```json
-{
-  "mcpServers": {
-    "docvault": {
-      "command": "D:\\tools\\docvault.exe",
-      "args": ["mcp"],
-      "env": { "DOCVAULT_ROOT": "D:\\我的文档" }
-    }
-  }
-}
-```
-
-3. 对 agent 说：**「帮我配置文档存档」**
+1. 把 `docvault.exe` 和 `安装.bat` 放在同一个文件夹（例如 `D:\tools\`）。
+2. **双击 `安装.bat`**，回车确认文档文件夹。
+   它会自动找到 Pi / Claude Desktop / omp 的 MCP 配置并写入，**原文件先备份**；
+   检测不到助手时，会在 exe 旁边生成 `mcp-config.json`，交给 IT 贴一次即可。
+3. 打开（或重启）助手，说：**「帮我配置文档存档」**
 
 agent 会依次问，**接了 Gitee 就只问两个问题**：
 

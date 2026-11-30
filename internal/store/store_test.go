@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -121,5 +122,24 @@ func TestVersionsFiltersByPath(t *testing.T) {
 	}
 	if vs[0].Docs[0].Path != "b.docx" && len(vs[0].Docs) != 2 {
 		t.Fatalf("unexpected docs: %+v", vs[0].Docs)
+	}
+}
+
+// 身份只能写进这个仓库自己的配置，绝不能碰用户的全局 gitconfig。
+func TestInitWritesRepoConfigOnly(t *testing.T) {
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+
+	r, _ := newRepo(t)
+
+	raw, err := os.ReadFile(filepath.Join(r.gitDir, "config"))
+	if err != nil {
+		t.Fatalf("repo config missing: %v", err)
+	}
+	if !strings.Contains(string(raw), "测试文员") || !strings.Contains(string(raw), "clerk@example.com") {
+		t.Fatalf("identity not written into repo config:\n%s", raw)
+	}
+	if _, err := os.Stat(global); !os.IsNotExist(err) {
+		t.Fatal("global gitconfig must not be touched")
 	}
 }
