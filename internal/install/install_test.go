@@ -12,9 +12,12 @@ func setupHome(t *testing.T) (string, string) {
 	t.Helper()
 	home := t.TempDir()
 	appData := t.TempDir()
+	localAppData := t.TempDir()
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("HOME", home)
 	t.Setenv("APPDATA", appData)
+	// 不隔离 LOCALAPPDATA 的话，测试机真实安装的 omp 会被检测到
+	t.Setenv("LOCALAPPDATA", localAppData)
 	return home, appData
 }
 
@@ -140,5 +143,75 @@ func TestWriteHandoff(t *testing.T) {
 	raw, _ := os.ReadFile(p)
 	if !strings.Contains(string(raw), "docvault") || !strings.Contains(string(raw), `D:\\docs`) {
 		t.Fatalf("handoff = %s", raw)
+	}
+}
+
+// omp 装好了但从未配过 MCP：目录在、mcp.json 不在，也必须识别并新建。
+func TestDetectsOmpWithoutMCPFile(t *testing.T) {
+	home, _ := setupHome(t)
+	dir := filepath.Join(home, ".omp", "agent")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.yml"), []byte("theme: dark\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got := Detected()
+	if len(got) != 1 || !strings.HasPrefix(got[0], "omp") {
+		t.Fatalf("omp not detected: %v", got)
+	}
+	if !strings.Contains(got[0], "将新建") {
+		t.Fatalf("should warn the config file is new: %v", got)
+	}
+
+	res, err := Install(`D:\dv\docvault.exe`, `D:\docs`, false)
+	if err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	var omp *Result
+	for i := range res {
+		if res[i].Client == "omp" {
+			omp = &res[i]
+		}
+	}
+	if omp == nil || !omp.Changed {
+		t.Fatalf("install result = %+v", res)
+	}
+	p := filepath.Join(dir, "mcp.json")
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatalf("mcp.json not created: %v", err)
+	}
+	if !strings.Contains(string(raw), "docvault") {
+		t.Fatalf("content = %s", raw)
+	}
+	// 新建的文件不该产生备份（没有旧内容可备份）
+	backups, _ := filepath.Glob(p + ".bak-*")
+	if len(backups) != 0 {
+		t.Fatalf("unexpected backup for new file: %v", backups)
+	}
+}
+
+// Claude 只装了桌面端、没配过 MCP 时同样要识别。
+func TestDetectsClaudeByDirectory(t *testing.T) {
+	_, appData := setupHome(t)
+	if err := os.MkdirAll(filepath.Join(appData, "Claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got := Detected()
+	if len(got) != 1 || !strings.HasPrefix(got[0], "claude") {
+		t.Fatalf("claude not detected: %v", got)
+	}
+	if _, err := Install(`D:\dv\docvault.exe`, `D:\docs`, false); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	p := filepath.Join(appData, "Claude", "claude_desktop_config.json")
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatalf("config not created: %v", err)
+	}
+	if !strings.Contains(string(raw), "docvault") {
+		t.Fatalf("content = %s", raw)
 	}
 }
