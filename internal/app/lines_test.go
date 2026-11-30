@@ -1,0 +1,138 @@
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func mkExternal(t *testing.T, content string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "同事改的稿.txt")
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestImportParallelCreatesUnmergedLine(t *testing.T) {
+	a, root := newApp(t, Options{})
+	put(t, root, "合同.txt", "第一条\n第二条")
+	if _, err := a.Checkin([]string{"合同.txt"}, "初稿"); err != nil {
+		t.Fatalf("Checkin: %v", err)
+	}
+
+	src := mkExternal(t, "第一条\n第二条（同事改过）")
+	if _, err := a.ImportParallel("合同.txt", src, ""); err != nil {
+		t.Fatalf("ImportParallel: %v", err)
+	}
+
+	lines, err := a.ListLines()
+	if err != nil {
+		t.Fatalf("ListLines: %v", err)
+	}
+	if len(lines) != 1 {
+		t.Fatalf("want 1 line, got %+v", lines)
+	}
+	if lines[0].Merged {
+		t.Fatal("a freshly imported line must not be marked merged")
+	}
+
+	// 主线内容不变
+	b, _ := os.ReadFile(filepath.Join(root, "合同.txt"))
+	if string(b) != "第一条\n第二条" {
+		t.Fatalf("main line was overwritten: %q", b)
+	}
+}
+
+func TestCompareDividesChangesBetweenLines(t *testing.T) {
+	a, root := newApp(t, Options{})
+	put(t, root, "合同.txt", "第一条\n第二条")
+	if _, err := a.Checkin([]string{"合同.txt"}, "初稿"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 同事基于初稿改第二条
+	src := mkExternal(t, "第一条\n第二条（同事改）")
+	line, err := a.ImportParallel("合同.txt", src, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = line
+
+	// 我基于初稿改第一条
+	put(t, root, "合同.txt", "第一条（我改）\n第二条")
+	if _, err := a.Checkin([]string{"合同.txt"}, "我改第一条"); err != nil {
+		t.Fatal(err)
+	}
+
+	lines, _ := a.ListLines()
+	if len(lines) != 1 {
+		t.Fatalf("want 1 line, got %+v", lines)
+	}
+
+	got, err := a.Compare("合同.txt", MainLine, lines[0].Name)
+	if err != nil {
+		t.Fatalf("Compare: %v", err)
+	}
+	kinds := map[string]string{}
+	for _, c := range got {
+		kinds[c.Kind] = c.Text
+	}
+	if kinds["only_a"] == "" || kinds["only_b"] == "" {
+		t.Fatalf("expected only_a and only_b, got %+v", got)
+	}
+}
+
+func TestMergeLineCreatesMergeCommitAndMarksMerged(t *testing.T) {
+	a, root := newApp(t, Options{})
+	put(t, root, "合同.txt", "第一条\n第二条")
+	if _, err := a.Checkin([]string{"合同.txt"}, "初稿"); err != nil {
+		t.Fatal(err)
+	}
+	src := mkExternal(t, "第一条\n第二条（同事改）")
+	if _, err := a.ImportParallel("合同.txt", src, ""); err != nil {
+		t.Fatal(err)
+	}
+	put(t, root, "合同.txt", "第一条（我改）\n第二条")
+	if _, err := a.Checkin([]string{"合同.txt"}, "我改第一条"); err != nil {
+		t.Fatal(err)
+	}
+	lines, _ := a.ListLines()
+	line := lines[0].Name
+
+	final := mkExternal(t, "第一条（我改）\n第二条（同事改）")
+	v, err := a.MergeLine("合同.txt", line, final, "合并同事修改")
+	if err != nil {
+		t.Fatalf("MergeLine: %v", err)
+	}
+
+	commit, err := a.repos[a.Active()].CommitByHash(v.Hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commit.ParentHashes) != 2 {
+		t.Fatalf("merge commit must have 2 parents, got %d", len(commit.ParentHashes))
+	}
+
+	b, _ := os.ReadFile(filepath.Join(root, "合同.txt"))
+	if string(b) != "第一条（我改）\n第二条（同事改）" {
+		t.Fatalf("worktree not updated to merged content: %q", b)
+	}
+
+	after, _ := a.ListLines()
+	if !after[0].Merged {
+		t.Fatal("line should be marked merged after MergeLine")
+	}
+}
+
+func TestMergeLineRejectsUnknownLine(t *testing.T) {
+	a, root := newApp(t, Options{})
+	put(t, root, "a.txt", "x")
+	if _, err := a.Checkin([]string{"a.txt"}, "初稿"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.MergeLine("a.txt", "ext/nope", "a.txt", ""); err == nil {
+		t.Fatal("expected error for unknown line")
+	}
+}

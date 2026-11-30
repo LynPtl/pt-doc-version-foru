@@ -101,11 +101,7 @@ func (r *Repo) Checkin(paths []string, note string, ids map[string]string) (Vers
 
 // CheckinWith 允许指定来源与承接信息（分片切换时用于记录 carried_from）。
 func (r *Repo) CheckinWith(paths []string, note string, ids map[string]string, source, carriedFrom string) (Version, error) {
-	wt, err := r.git.Worktree()
-	if err != nil {
-		return Version{}, err
-	}
-
+	files := make([]FileInput, 0, len(paths))
 	docs := make([]msg.Doc, 0, len(paths))
 	for _, p := range paths {
 		p = filepath.ToSlash(p)
@@ -117,22 +113,20 @@ func (r *Repo) CheckinWith(paths []string, note string, ids map[string]string, s
 		if prev, _ := r.lastHash(p); prev == hash {
 			continue
 		}
-		if _, err := wt.Add(p); err != nil {
-			return Version{}, fmt.Errorf("加入版本 %s: %w", p, err)
-		}
+		files = append(files, FileInput{Path: p, Content: content})
 		docs = append(docs, msg.Doc{Path: p, ID: ids[p], Hash: hash})
 	}
 	if len(docs) == 0 {
 		return Version{}, ErrNoChange
 	}
 
-	h, err := r.commit(msg.Commit{
+	h, err := r.CommitFiles(files, msg.Commit{
 		Note:        note,
 		Source:      source,
 		Repo:        r.name,
 		CarriedFrom: carriedFrom,
 		Docs:        docs,
-	})
+	}, r.parents(), r.CurrentBranch())
 	if err != nil {
 		return Version{}, err
 	}
@@ -207,13 +201,6 @@ func (r *Repo) Restore(path, version string) (Version, error) {
 	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
 		return Version{}, err
 	}
-	wt, err := r.git.Worktree()
-	if err != nil {
-		return Version{}, err
-	}
-	if _, err := wt.Add(path); err != nil {
-		return Version{}, err
-	}
 
 	var id string
 	if m, perr := msg.Parse(c.Message); perr == nil {
@@ -224,12 +211,12 @@ func (r *Repo) Restore(path, version string) (Version, error) {
 		}
 	}
 
-	h, err := r.commit(msg.Commit{
+	h, err := r.CommitFiles([]FileInput{{Path: path, Content: []byte(content)}}, msg.Commit{
 		Note:   "恢复到 " + c.Committer.When.Format("2006-01-02 15:04") + " 的版本",
 		Source: "restore",
 		Repo:   r.name,
 		Docs:   []msg.Doc{{Path: path, ID: id, Hash: contentHash([]byte(content))}},
-	})
+	}, r.parents(), r.CurrentBranch())
 	if err != nil {
 		return Version{}, err
 	}
@@ -278,19 +265,15 @@ func (r *Repo) versionOf(hash string) (Version, error) {
 	}, nil
 }
 
-func (r *Repo) commit(m msg.Commit) (string, error) {
-	wt, err := r.git.Worktree()
-	if err != nil {
-		return "", err
+func (r *Repo) parents() []plumbing.Hash {
+	if h, ok := r.HeadHash(); ok {
+		return []plumbing.Hash{h}
 	}
-	h, err := wt.Commit(msg.Format(m), &git.CommitOptions{
-		Author: &object.Signature{Name: r.author.Name, Email: r.author.Email, When: time.Now()},
-	})
-	if err != nil {
-		return "", fmt.Errorf("提交: %w", err)
-	}
-	return h.String(), nil
+	return nil
 }
+
+// nowFn 可在测试中替换，保证提交时间可控。
+var nowFn = time.Now
 
 // lastHash 返回该文件最新一版的 hash，用于判定「内容没有变化」。
 func (r *Repo) lastHash(path string) (string, error) {
