@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	"github.com/go-git/go-git/v5/plumbing/transport"
+	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 
 	"pt-doc-version-foru/internal/diff"
 	"pt-doc-version-foru/internal/doc"
@@ -356,8 +356,15 @@ func (a *App) Prepare(paths []string) ([]Proposal, error) {
 	}
 	return proposals, nil
 }
+
 // Checkin 存档一批文件。note 为空时按段落差异逐文件生成说明。
 func (a *App) Checkin(paths []string, note string) ([]store.Version, error) {
+	if unlock, err := a.lock(); err == nil {
+		defer unlock()
+	} else {
+		return nil, err
+	}
+
 	if len(paths) == 0 {
 		return nil, errors.New("请指定要存档的文件")
 	}
@@ -477,6 +484,12 @@ func (a *App) Log(path string) ([]store.Version, error) {
 
 // Restore 把文件恢复到指定版本；内容取自已封存仓时，落到 active 仓。
 func (a *App) Restore(path, version string) (store.Version, error) {
+	if unlock, err := a.lock(); err == nil {
+		defer unlock()
+	} else {
+		return store.Version{}, err
+	}
+
 	rp, err := a.relAll([]string{path})
 	if err != nil {
 		return store.Version{}, err

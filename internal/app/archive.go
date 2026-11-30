@@ -85,6 +85,12 @@ type ArchiveResult struct {
 // ExportArchive 把全部分片仓、索引清单和文件明细导出为自包含目录。
 // 归档包脱离本程序也可以被 git 直接读取。
 func (a *App) ExportArchive(destDir string) (ArchiveResult, error) {
+	if unlock, err := a.lock(); err == nil {
+		defer unlock()
+	} else {
+		return ArchiveResult{}, err
+	}
+
 	abs, err := filepath.Abs(destDir)
 	if err != nil {
 		return ArchiveResult{}, err
@@ -116,14 +122,14 @@ func (a *App) ExportArchive(destDir string) (ArchiveResult, error) {
 	res.Docs = len(docs)
 
 	manifest := map[string]any{
-		"created_at":   time.Now().Format(time.RFC3339),
-		"root":         a.root,
-		"username":     a.st.Username,
-		"active":       a.st.Active,
-		"limit_bytes":  a.st.LimitBytes,
-		"shards":       a.st.Shards,
-		"docs":         docs,
-		"how_to_read":  "shards/<仓名>/ 是完整的 git 仓库目录，可用 git clone <目录> 或直接把 .git 设为 GIT_DIR 读取历史",
+		"created_at":  time.Now().Format(time.RFC3339),
+		"root":        a.root,
+		"username":    a.st.Username,
+		"active":      a.st.Active,
+		"limit_bytes": a.st.LimitBytes,
+		"shards":      a.st.Shards,
+		"docs":        docs,
+		"how_to_read": "shards/<仓名>/ 是完整的 git 仓库目录，可用 git clone <目录> 或直接把 .git 设为 GIT_DIR 读取历史",
 	}
 	mb, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {

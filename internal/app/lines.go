@@ -38,6 +38,12 @@ type Classified struct {
 // ImportParallel 把外部稿导入为一条版本线。
 // baseVersion 为空时以主线最新提交为基底。
 func (a *App) ImportParallel(path, sourceFile, baseVersion string) (store.Version, error) {
+	if unlock, err := a.lock(); err == nil {
+		defer unlock()
+	} else {
+		return store.Version{}, err
+	}
+
 	rel, err := a.relAll([]string{path})
 	if err != nil {
 		return store.Version{}, err
@@ -197,6 +203,12 @@ func (a *App) Compare(path, lineA, lineB string) ([]Classified, error) {
 
 // MergeLine 用最终稿内容做汇合提交（双父），历史保留分叉。
 func (a *App) MergeLine(path, line, finalFile, note string) (store.Version, error) {
+	if unlock, err := a.lock(); err == nil {
+		defer unlock()
+	} else {
+		return store.Version{}, err
+	}
+
 	rel, err := a.relAll([]string{path})
 	if err != nil {
 		return store.Version{}, err
