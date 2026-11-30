@@ -165,3 +165,77 @@ func (g *Gitee) CurrentUser(ctx context.Context) (User, error) {
 	}
 	return u, nil
 }
+
+// RepoInfo 是账号下某个仓库的概要。
+type RepoInfo struct {
+	Name          string `json:"name"`
+	FullName      string `json:"full_name"`
+	DefaultBranch string `json:"default_branch"`
+}
+
+// ListRepoInfos 返回账号下全部仓库（含默认分支）。
+func (g *Gitee) ListRepoInfos(ctx context.Context) ([]RepoInfo, error) {
+	var out []RepoInfo
+	for page := 1; page <= 20; page++ {
+		u := fmt.Sprintf("%s/user/repos?per_page=100&page=%d", g.BaseURL, page)
+		var batch []RepoInfo
+		if err := g.do(ctx, http.MethodGet, u, nil, &batch); err != nil {
+			return nil, err
+		}
+		out = append(out, batch...)
+		if len(batch) < 100 {
+			break
+		}
+	}
+	return out, nil
+}
+
+// RepoUsage 是一个仓库的占用（按当前分支所有文件的内容字节合计）。
+type RepoUsage struct {
+	Name      string
+	Bytes     int64
+	Truncated bool
+}
+
+// Usage 遍历账号下所有仓库，用 git tree API 统计内容字节数。
+// Gitee 没有容量字段，这是唯一能自动拿到的方法；它是"当前文件内容"的合计，
+// 不含历史版本占用的对象空间，因此对用过很久的仓库会略偏小。
+func (g *Gitee) Usage(ctx context.Context) ([]RepoUsage, error) {
+	infos, err := g.ListRepoInfos(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []RepoUsage
+	for _, info := range infos {
+		branch := info.DefaultBranch
+		if branch == "" {
+			branch = "master"
+		}
+		u := fmt.Sprintf("%s/repos/%s/%s/git/trees/%s?recursive=1",
+			g.BaseURL, g.User, info.Name, urlPathEscape(branch))
+		var tree struct {
+			Tree []struct {
+				Type string `json:"type"`
+				Size int64  `json:"size"`
+			} `json:"tree"`
+			Truncated bool `json:"truncated"`
+		}
+		if err := g.do(ctx, http.MethodGet, u, nil, &tree); err != nil {
+			// 单个仓库失败不影响其它仓库的统计
+			out = append(out, RepoUsage{Name: info.Name, Truncated: true})
+			continue
+		}
+		var total int64
+		for _, t := range tree.Tree {
+			if t.Type == "blob" {
+				total += t.Size
+			}
+		}
+		out = append(out, RepoUsage{Name: info.Name, Bytes: total, Truncated: tree.Truncated})
+	}
+	return out, nil
+}
+
+func urlPathEscape(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "/", "%2F"), " ", "%20")
+}
