@@ -8,11 +8,17 @@ package store
 // "汇合提交（双父）"变得简单。
 
 import (
+	"bytes"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/filemode"
+	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"github.com/go-git/go-git/v5/plumbing/object"
 
 	"pt-doc-version-foru/internal/msg"
@@ -65,6 +71,10 @@ func (r *Repo) CommitFiles(files []FileInput, m msg.Commit, parents []plumbing.H
 	}
 	if err := r.SetBranch(branch, h); err != nil {
 		return "", err
+	}
+	// 索引必须跟着提交走，否则外部 `git status` 会看到全量删除的假象。
+	if err := r.syncIndex(tree); err != nil {
+		return "", fmt.Errorf("同步索引: %w", err)
 	}
 	return h.String(), nil
 }

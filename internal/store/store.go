@@ -80,7 +80,10 @@ func Init(gitDir, worktree, name string, a Author) (*Repo, error) {
 		cfg.User.Email = a.Email
 		_ = r.SetConfig(cfg)
 	}
-	return &Repo{dir: worktree, gitDir: gitDir, name: name, author: a, git: r, storer: st}, nil
+	rp := &Repo{dir: worktree, gitDir: gitDir, name: name, author: a, git: r, storer: st}
+	rp.ensureExclude()
+	rp.syncIndexIfEmpty()
+	return rp, nil
 }
 
 // Open 打开已有分片仓。
@@ -90,7 +93,27 @@ func Open(gitDir, worktree, name string, a Author) (*Repo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("打开仓库 %s: %w", name, err)
 	}
-	return &Repo{dir: worktree, gitDir: gitDir, name: name, author: a, git: r, storer: st}, nil
+	rp := &Repo{dir: worktree, gitDir: gitDir, name: name, author: a, git: r, storer: st}
+	rp.ensureExclude()
+	rp.syncIndexIfEmpty()
+	return rp, nil
+}
+
+// syncIndexIfEmpty 兼容旧工作区：索引是空的就按 HEAD 重建一次。
+func (r *Repo) syncIndexIfEmpty() {
+	idx, err := r.storer.Index()
+	if err != nil || len(idx.Entries) > 0 {
+		return
+	}
+	h, ok := r.HeadHash()
+	if !ok {
+		return
+	}
+	c, err := r.CommitByHash(h.String())
+	if err != nil {
+		return
+	}
+	_ = r.syncIndex(c.TreeHash)
 }
 
 // Dir 返回工作区路径。

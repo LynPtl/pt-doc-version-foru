@@ -62,6 +62,9 @@ func (a *App) ImportParallelBytes(path string, content []byte, sourceName, baseV
 	if sourceName == "" {
 		sourceName = "外部稿"
 	}
+	if err := checkSameExt(p, sourceName); err != nil {
+		return store.Version{}, err
+	}
 
 	active := a.repos[a.st.Active]
 	var base plumbing.Hash
@@ -215,11 +218,11 @@ func (a *App) MergeLine(path, line, finalFile, note string) (store.Version, erro
 	if err != nil {
 		return store.Version{}, fmt.Errorf("读取最终稿: %w", err)
 	}
-	return a.MergeLineBytes(path, line, content, note)
+	return a.MergeLineBytes(path, line, content, filepath.Base(finalFile), note)
 }
 
 // MergeLineBytes 接收最终稿内容，供页面直接上传。
-func (a *App) MergeLineBytes(path, line string, content []byte, note string) (store.Version, error) {
+func (a *App) MergeLineBytes(path, line string, content []byte, sourceName, note string) (store.Version, error) {
 	if unlock, err := a.lock(); err == nil {
 		defer unlock()
 	} else {
@@ -231,6 +234,9 @@ func (a *App) MergeLineBytes(path, line string, content []byte, note string) (st
 		return store.Version{}, err
 	}
 	p := rel[0]
+	if err := checkSameExt(p, sourceName); err != nil {
+		return store.Version{}, err
+	}
 
 	active := a.repos[a.st.Active]
 	mainBranch := active.CurrentBranch()
@@ -278,6 +284,23 @@ func (a *App) parasAt(r *store.Repo, version, path string) []string {
 		return nil
 	}
 	return ps
+}
+
+// checkSameExt 扩展名不同就是不同文件，不允许互相覆盖。
+func checkSameExt(target, source string) error {
+	te := strings.ToLower(filepath.Ext(target))
+	se := strings.ToLower(filepath.Ext(source))
+	if te == se {
+		return nil
+	}
+	show := func(e string) string {
+		if e == "" {
+			return "（无扩展名）"
+		}
+		return e
+	}
+	return fmt.Errorf("扩展名不一致：目标文件是 %s，你给的是 %s。不同扩展名是不同文件，不能互相覆盖",
+		show(te), show(se))
 }
 
 func lineName(sourceFile string) string {

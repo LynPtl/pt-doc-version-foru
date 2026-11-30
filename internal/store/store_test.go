@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/go-git/go-git/v5/plumbing/format/index"
 )
 
 func newRepo(t *testing.T) (*Repo, string) {
@@ -141,5 +143,69 @@ func TestInitWritesRepoConfigOnly(t *testing.T) {
 	}
 	if _, err := os.Stat(global); !os.IsNotExist(err) {
 		t.Fatal("global gitconfig must not be touched")
+	}
+}
+
+// 提交后索引必须与树一致，否则外部 `git status` 会误报"全部删除"。
+func TestIndexMatchesCommit(t *testing.T) {
+	r, dir := newRepo(t)
+	writeFile(t, dir, "合同/a.docx", "v1")
+	if _, err := r.Checkin([]string{"合同/a.docx"}, "首次", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	idx, err := r.storer.Index()
+	if err != nil {
+		t.Fatalf("index: %v", err)
+	}
+	if len(idx.Entries) != 1 || idx.Entries[0].Name != "合同/a.docx" {
+		t.Fatalf("index not synced: %+v", idx.Entries)
+	}
+
+	wt, err := r.git.Worktree()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := wt.Status()
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	// 干净时 go-git 不返回任何条目；有条目就说明索引与工作区/树不一致
+	if len(st) != 0 {
+		t.Fatalf("unexpected status: %+v", st)
+	}
+}
+
+// 旧工作区索引为空时，打开即自愈。
+func TestOpenRebuildsEmptyIndex(t *testing.T) {
+	r, dir := newRepo(t)
+	writeFile(t, dir, "a.txt", "v1")
+	if _, err := r.Checkin([]string{"a.txt"}, "首次", nil); err != nil {
+		t.Fatal(err)
+	}
+	gitDir := r.gitDir
+	if err := r.storer.SetIndex(&index.Index{Version: 2}); err != nil {
+		t.Fatal(err)
+	}
+
+	r2, err := Open(gitDir, dir, "docs-001", Author{Name: "测试文员", Email: "clerk@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx, _ := r2.storer.Index()
+	if len(idx.Entries) != 1 {
+		t.Fatalf("index not rebuilt on open: %d entries", len(idx.Entries))
+	}
+}
+
+// .docvault 不能出现在 git status 里。
+func TestExcludeHidesStateDir(t *testing.T) {
+	r, _ := newRepo(t)
+	raw, err := os.ReadFile(filepath.Join(r.gitDir, "info", "exclude"))
+	if err != nil {
+		t.Fatalf("exclude missing: %v", err)
+	}
+	if !strings.Contains(string(raw), ".docvault/") {
+		t.Fatalf("exclude = %q", raw)
 	}
 }

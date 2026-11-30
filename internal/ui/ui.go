@@ -295,7 +295,7 @@ func (s *Server) handleMerge(w http.ResponseWriter, r *http.Request) {
 		fail(w, fmt.Errorf("读取上传失败（单个文件上限 64 MB）: %w", err))
 		return
 	}
-	f, _, err := r.FormFile("file")
+	f, hdr, err := r.FormFile("file")
 	if err != nil {
 		fail(w, fmt.Errorf("没有收到最终稿: %w", err))
 		return
@@ -306,7 +306,7 @@ func (s *Server) handleMerge(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	v, err := s.app.MergeLineBytes(r.FormValue("path"), r.FormValue("line"), data, r.FormValue("note"))
+	v, err := s.app.MergeLineBytes(r.FormValue("path"), r.FormValue("line"), data, hdr.Filename, r.FormValue("note"))
 	if err != nil {
 		fail(w, err)
 		return
