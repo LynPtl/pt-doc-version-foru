@@ -40,6 +40,16 @@ func tools() []map[string]any {
 			}, "paths"),
 		},
 		{
+			"name": "set_note",
+			"description": "把某一版的说明改成更好的一句。历史本身不改，只改显示的文字。" +
+				"用户说「这版说明改一下」「写成我领导能看懂的话」时用。",
+			"inputSchema": schema(map[string]any{
+				"path":    str("文件路径"),
+				"version": str("哪一版，可只用前 7 位"),
+				"note":    str("新的说明，一句话、业务语言"),
+			}, "path", "version", "note"),
+		},
+		{
 			"name":        "list_versions",
 			"description": "看某个文件的历史版本，最新的在前。",
 			"inputSchema": schema(map[string]any{
@@ -161,6 +171,12 @@ func (s *Server) call(name string, args map[string]any) (string, error) {
 		fmt.Fprintf(&b, "当前仓库 %s：%.1f MB / %.1f MB，全账号 %.1f MB\n",
 			st.Active, mb(st.ShardBytes), mb(st.LimitBytes), mb(st.UsedBytes))
 		return b.String(), nil
+
+	case "set_note":
+		if err := a.SetNote(argStr(args, "path"), argStr(args, "version"), argStr(args, "note")); err != nil {
+			return "", err
+		}
+		return "说明已改。历史本身没有变。", nil
 
 	case "list_versions":
 		vs, err := a.Log(argStr(args, "path"))

@@ -18,9 +18,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"pt-doc-version-foru/internal/app"
+	"pt-doc-version-foru/internal/diff"
 	"pt-doc-version-foru/internal/render"
 )
 
@@ -31,6 +33,9 @@ var assets embed.FS
 type Server struct {
 	app *app.App
 	key string
+
+	mu     sync.Mutex
+	briefs map[string]string // path|旧|新 → 一句话差异，进程内缓存
 }
 
 // New 构造服务并生成访问密钥。
@@ -39,7 +44,7 @@ func New(a *app.App) *Server {
 	if _, err := rand.Read(b[:]); err != nil {
 		panic("crypto/rand 不可用: " + err.Error())
 	}
-	return &Server{app: a, key: hex.EncodeToString(b[:])}
+	return &Server{app: a, key: hex.EncodeToString(b[:]), briefs: map[string]string{}}
 }
 
 // Key 返回访问密钥。
@@ -77,6 +82,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/status", s.guard(s.handleStatus))
 	mux.HandleFunc("/api/docs", s.guard(s.handleDocs))
 	mux.HandleFunc("/api/versions", s.guard(s.handleVersions))
+	mux.HandleFunc("/api/briefs", s.guard(s.handleBriefs))
+	mux.HandleFunc("/api/note", s.guard(s.handleNote))
 	mux.HandleFunc("/api/lines", s.guard(s.handleLines))
 	mux.HandleFunc("/api/preview", s.guard(s.handlePreview))
 	mux.HandleFunc("/api/download", s.guard(s.handleDownload))
@@ -202,6 +209,106 @@ func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request) {
 		out = append(out, item{Hash: v.Hash, Time: v.Time.Format("2006-01-02 15:04"), Note: v.Note, Repo: v.Repo, Short: short})
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "versions": out})
+}
+
+// handleBriefs 给时间线上每一版配一句「这版改了什么」。
+// 每对相邻版本都要解析两份文档，所以限 1.5 秒、最多 20 条，结果缓存在进程内。
+func (s *Server) handleBriefs(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Query().Get("path")
+	if path == "" {
+		fail(w, fmt.Errorf("缺少 path 参数"))
+		return
+	}
+	vs, err := s.app.Log(path)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	out := map[string]string{}
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	for i := 0; i+1 < len(vs) && i < 20; i++ {
+		newer, older := vs[i], vs[i+1]
+		key := path + "|" + older.Hash + "|" + newer.Hash
+		s.mu.Lock()
+		cached, ok := s.briefs[key]
+		s.mu.Unlock()
+		if !ok {
+			if time.Now().After(deadline) {
+				break // 剩下的让下一次请求接着算，已经算过的不会再算
+			}
+			changes, err := s.app.DiffVersions(path, older.Hash, newer.Hash)
+			if err != nil {
+				cached = ""
+			} else {
+				cached = summarize(changes)
+			}
+			s.mu.Lock()
+			s.briefs[key] = cached
+			s.mu.Unlock()
+		}
+		if cached != "" {
+			out[newer.Hash] = cached
+		}
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "briefs": out})
+}
+
+// summarize 把段落差异压成一句人话：改 2 段，新增 1 段：金额由 30 万改为 38 万。
+func summarize(changes []diff.Change) string {
+	if len(changes) == 0 {
+		return "内容没变"
+	}
+	var add, del, mod int
+	sample := ""
+	for _, c := range changes {
+		switch c.Kind {
+		case diff.Added:
+			add++
+		case diff.Removed:
+			del++
+		case diff.Modified:
+			mod++
+			if sample == "" {
+				sample = c.New
+			}
+		}
+	}
+	var parts []string
+	if mod > 0 {
+		parts = append(parts, fmt.Sprintf("改 %d 段", mod))
+	}
+	if add > 0 {
+		parts = append(parts, fmt.Sprintf("新增 %d 段", add))
+	}
+	if del > 0 {
+		parts = append(parts, fmt.Sprintf("删 %d 段", del))
+	}
+	s := strings.Join(parts, "，")
+	if sample != "" {
+		if rs := []rune(sample); len(rs) > 24 {
+			sample = string(rs[:24]) + "…"
+		}
+		s += "：" + sample
+	}
+	return s
+}
+
+// handleNote 改写某一版的说明。历史本身不改，只覆盖显示用的文字。
+func (s *Server) handleNote(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path    string `json:"path"`
+		Version string `json:"version"`
+		Note    string `json:"note"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, err)
+		return
+	}
+	if err := s.app.SetNote(req.Path, req.Version, req.Note); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {

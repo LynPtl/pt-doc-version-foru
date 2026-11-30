@@ -56,6 +56,14 @@
   .toast.err { color: var(--danger); }
   .hint { color: var(--muted); font-size: 12px; padding: 0 20px 12px; }
   .para { padding: 6px 20px 30px; line-height: 1.8; }
+  .searchbar { position: sticky; top: 0; z-index: 5; display: flex; gap: 8px;
+               padding: 8px 12px; background: var(--bg); border-bottom: 1px solid var(--border); }
+  .searchbar input { flex: 1; min-width: 0; font: inherit; padding: 5px 9px; border-radius: 6px;
+                     border: 1px solid var(--border); background: var(--panel); color: var(--fg); }
+  .searchbar select { font: inherit; padding: 5px 6px; border-radius: 6px;
+                      border: 1px solid var(--border); background: var(--panel); color: var(--fg); }
+  .brief { color: var(--muted); font-size: 12px; padding: 0 20px 8px 140px; margin-top: -6px; }
+  .brief:empty { display: none; }
   .para p { margin: 0 0 10px; }
 
   /* 历史版本预览：模拟一页纸 */
@@ -96,7 +104,17 @@
 </header>
 
 <main>
-  <div class="list" id="files"></div>
+  <div class="list">
+    <div class="searchbar">
+      <input id="q" type="search" placeholder="搜文件名…">
+      <select id="sort" title="排序">
+        <option value="modified">最近改动</option>
+        <option value="name">按名字</option>
+        <option value="dirty">未存档在前</option>
+      </select>
+    </div>
+    <div id="files"></div>
+  </div>
   <div class="detail" id="detail">
     <div class="empty">左边选一份文件，看它的历史。</div>
   </div>
@@ -187,14 +205,24 @@ async function loadStatus() {
   return s;
 }
 
-async function loadFiles() {
-  const { docs } = await api("/api/docs");
-  const dirty = docs.filter(d => d.changed).length;
-  document.getElementById("dirty").textContent = dirty ? `● ${dirty} 项未存档` : "";
+let allDocs = [];
+let fileQuery = "";
+
+function renderFiles() {
+  const q = fileQuery.trim().toLowerCase();
+  let docs = allDocs.filter(d => !q || d.path.toLowerCase().includes(q));
+  const mode = document.getElementById("sort").value;
+  if (mode === "name") {
+    docs = docs.slice().sort((a, b) => a.path.localeCompare(b.path, "zh"));
+  } else if (mode === "dirty") {
+    docs = docs.slice().sort((a, b) => (b.changed - a.changed) || a.path.localeCompare(b.path, "zh"));
+  } else {
+    docs = docs.slice().sort((a, b) => (a.modified < b.modified ? 1 : a.modified > b.modified ? -1 : 0));
+  }
   const box = document.getElementById("files");
   box.innerHTML = "";
   if (!docs.length) {
-    box.innerHTML = '<div class="empty">这个文件夹还是空的。</div>';
+    box.innerHTML = '<div class="empty">' + (allDocs.length ? "没有匹配的文件。" : "这个文件夹还是空的。") + '</div>';
     return;
   }
   for (const d of docs) {
@@ -203,10 +231,22 @@ async function loadFiles() {
     el.innerHTML = `<span class="dot ${d.changed ? "" : "clean"}"></span>
       <span class="path">${esc(d.path)}</span>
       <span class="size">${d.sizeKB.toFixed(0)} KB</span>`;
+    el.title = d.note ? ("上一版：" + d.note) : "";
     el.onclick = () => selectFile(d.path);
     box.appendChild(el);
   }
 }
+
+async function loadFiles() {
+  const { docs } = await api("/api/docs");
+  allDocs = docs;
+  const dirty = docs.filter(d => d.changed).length;
+  document.getElementById("dirty").textContent = dirty ? `● ${dirty} 项未存档` : "";
+  renderFiles();
+}
+
+document.getElementById("q").oninput = (e) => { fileQuery = e.target.value; renderFiles(); };
+document.getElementById("sort").onchange = renderFiles;
 
 async function selectFile(path) {
   current = path;
@@ -275,7 +315,39 @@ async function selectFile(path) {
       } catch (e) { toast(e.message, true); }
     };
     el.appendChild(btn);
+
+    const noteBtn = document.createElement("button");
+    noteBtn.textContent = "改说明";
+    noteBtn.title = "只改显示的文字，历史本身不动";
+    noteBtn.onclick = async () => {
+      const cur = prompt("这版改成什么说明？（一句话，写成她领导能看懂的话）", v.note || "");
+      if (!cur) return;
+      try {
+        await api("/api/note", { path, version: v.hash, note: cur });
+        toast("说明已改。历史本身没有变。");
+        await selectFile(path);
+      } catch (e) { toast(e.message, true); }
+    };
+    el.appendChild(noteBtn);
     box.appendChild(el);
+
+    const brief = document.createElement("div");
+    brief.className = "brief";
+    brief.dataset.hash = v.hash;
+    box.appendChild(brief);
+  });
+  loadBriefs(path);
+}
+
+// 每一版下面补一句「这版改了什么」，由服务端算好、页面只负责填。
+async function loadBriefs(path) {
+  let briefs = {};
+  try {
+    briefs = (await api("/api/briefs?path=" + encodeURIComponent(path))).briefs || {};
+  } catch (e) { return; }
+  document.querySelectorAll(".brief").forEach(el => {
+    const t = briefs[el.dataset.hash];
+    if (t) el.textContent = t;
   });
 }
 
@@ -456,11 +528,55 @@ async function showLines(path) {
   box.appendChild(back);
 }
 
+// 合并清单：把「必须你定的」「可以直接采纳的」「保留你的」分开列，
+// 打印出来对着 Word 改，改完再合回去。
+function exportChecklist(path, line, changes) {
+  const groups = [
+    ["both", "两边都改了", "内容不同，必须你来定：留谁的，还是两句都要。"],
+    ["only_b", "只有对方改了", "可以直接采纳对方这一段。"],
+    ["only_a", "只有你改了", "保留你的写法即可。"],
+  ];
+  const section = ([kind, title, hint]) => {
+    const arr = changes.filter(c => c.kind === kind);
+    if (!arr.length) return "";
+    return `<h2>${title}（${arr.length} 段）</h2><p class="tip">${hint}</p>` +
+      arr.map((c, i) => `<div class="item"><b>${i + 1}.</b> ${esc(c.text)}</div>`).join("");
+  };
+  const html = `<!doctype html><meta charset="utf-8"><title>合并清单 · ${esc(path)}</title>
+<style>
+  body { font: 14px/1.8 "Microsoft YaHei", "SimSun", serif; max-width: 780px; margin: 32px auto; padding: 0 24px; color: #1a1a1a; }
+  h1 { font-size: 18px; margin-bottom: 4px; }
+  h2 { font-size: 15px; margin: 26px 0 6px; padding-top: 12px; border-top: 1px solid #ccc; }
+  .tip { color: #666; font-size: 12px; margin: 0 0 8px; }
+  .item { padding: 6px 0; border-bottom: 1px dotted #ddd; }
+</style>
+<h1>合并清单：${esc(path)}</h1>
+<p class="tip">版本线 ${esc(line)} · 生成于 ${new Date().toLocaleString()}。照这份清单在 Word 里改，改完存档一次。</p>
+${groups.map(section).join("")}
+<p class="tip">清单只列出有差异的段落，没列出的部分两边一样。</p>`;
+  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "合并清单-" + path.split("/").pop().replace(/\.[^.]+$/, "") + ".html";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
 function renderCompare(path, line, changes) {
   const box = document.getElementById("detail");
   const label = { only_a: "只有你改", only_b: "只有对方改", both: "两边都改" };
+  const both = changes.filter(c => c.kind === "both").length;
   box.innerHTML = `<h2>${esc(path)} · 对比 ${esc(line)}</h2>
-    <div class="hint">合并由你来完成：在 Word 里改好最终稿，然后让助手说「把最终稿合回去」。</div>`;
+    <div class="hint">合并由你来完成：在 Word 里改好最终稿，然后让助手说「把最终稿合回去」。` +
+    (both ? `其中 ${both} 段两边都改了，需要你定。` : "") + `</div>`;
+  const bar = document.createElement("div");
+  bar.className = "bar";
+  const exp = document.createElement("button");
+  exp.textContent = "导出合并清单";
+  exp.title = "生成一页清单，可以打印或对着它在 Word 里改";
+  exp.onclick = () => exportChecklist(path, line, changes);
+  bar.appendChild(exp);
+  box.appendChild(bar);
   for (const c of changes) {
     const el = document.createElement("div");
     el.className = "ver";

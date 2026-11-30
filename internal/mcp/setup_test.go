@@ -74,10 +74,10 @@ func TestConfigureUnlocksFullTools(t *testing.T) {
 		t.Fatalf("unexpected: %s", res[0].Result.Content[0].Text)
 	}
 
-	// 解锁后应看到全部 10 个业务工具
+	// 解锁后应看到全部业务工具（引导工具 2 个不再出现）
 	res = run(t, s, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
-	if len(res[0].Result.Tools) != 12 {
-		t.Fatalf("want 10 tools after configure, got %d", len(res[0].Result.Tools))
+	if len(res[0].Result.Tools) != 13 {
+		t.Fatalf("want 13 tools after configure, got %d", len(res[0].Result.Tools))
 	}
 
 	// 真正能存一版
