@@ -312,17 +312,17 @@ func (s *Server) call(name string, args map[string]any) (string, error) {
 			}
 		}
 		var b strings.Builder
-		fmt.Fprintf(&b, "账号合计 %.1f MB / %.1f MB（%.0f%%），共 %d 个仓库（已封存 %d 个）\n",
+		fmt.Fprintf(&b, "账号已用 %.1f MB / %.1f MB（%.0f%%），共 %d 个仓库（已封存 %d 个）\n",
 			mb(st.UsedBytes), mb(st.QuotaBytes), ratioPercent(st.UsedBytes, st.QuotaBytes), st.Shards, st.Sealed)
 		switch {
 		case st.Measured:
-			fmt.Fprintf(&b, "其中我方仓库 %.1f MB，其它仓库 %.1f MB（测量于 %s）\n",
+			fmt.Fprintf(&b, "其中本工具 %.1f MB，账号里其它文件 %.1f MB（测量于 %s）\n",
 				mb(st.UsedBytes-st.OthersBytes), mb(st.OthersBytes), st.OthersAt.Format("01-02 15:04"))
 		case st.Baseline > 0:
-			fmt.Fprintf(&b, "其中我方仓库 %.1f MB，其它仓库 %.1f MB（手工登记）\n",
+			fmt.Fprintf(&b, "其中本工具 %.1f MB，账号里其它文件 %.1f MB（手工登记）\n",
 				mb(st.UsedBytes-st.Baseline), mb(st.Baseline))
 		default:
-			b.WriteString("其它仓库未测量（未接远端账号）\n")
+			b.WriteString("账号里其它文件未测量（未接远端账号）\n")
 		}
 		fmt.Fprintf(&b, "当前写入仓 %s：%.1f MB / %.1f MB（写满自动封存并开下一个）\n",
 			st.Active, mb(st.ShardBytes), mb(st.LimitBytes))

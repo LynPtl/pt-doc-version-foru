@@ -451,18 +451,18 @@ func cmdSync(args []string) error {
 
 func printCapacity(a *app.App) {
 	st := a.Status()
-	fmt.Printf("容量：账号合计 %.1f MB / %.1f MB（%.0f%%）· 当前仓 %s %.1f MB / %.1f MB\n",
+	fmt.Printf("容量：账号已用 %.1f MB / %.1f MB（%.0f%%）· 当前仓库 %s %.1f MB / %.1f MB\n",
 		toMB(st.UsedBytes), toMB(st.QuotaBytes), percent(st.UsedBytes, st.QuotaBytes),
 		st.Active, toMB(st.ShardBytes), toMB(st.LimitBytes))
 	switch {
 	case st.Measured:
-		fmt.Printf("      其中我方仓库 %.1f MB，其它仓库 %.1f MB（测量于 %s）\n",
+		fmt.Printf("      其中本工具 %.1f MB，账号里其它文件 %.1f MB（测量于 %s）\n",
 			toMB(st.UsedBytes-st.OthersBytes), toMB(st.OthersBytes), st.OthersAt.Format("01-02 15:04"))
 	case st.Baseline > 0:
-		fmt.Printf("      其中我方仓库 %.1f MB，其它仓库 %.1f MB（手工登记）\n",
+		fmt.Printf("      其中本工具 %.1f MB，账号里其它文件 %.1f MB（手工登记）\n",
 			toMB(st.UsedBytes-st.Baseline), toMB(st.Baseline))
 	default:
-		fmt.Println("      其它仓库未测量（未接远端账号）")
+		fmt.Println("      账号里其它文件未测量（未接远端账号）")
 	}
 	if st.Pending {
 		fmt.Println("提示：有未推送的提交，运行 docvault sync 重试")

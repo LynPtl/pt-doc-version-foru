@@ -144,14 +144,14 @@ async function loadStatus() {
   const others = s.measured ? s.othersMB : (s.baselineMB || 0);
   const mine = s.usedMB - others;
   const pct = s.quotaMB > 0 ? (s.usedMB / s.quotaMB * 100) : 0;
-  let usage = `账号合计 ${fmt(s.usedMB)} / ${fmt(s.quotaMB)}（${pct.toFixed(1)}%）· 当前仓 ${fmt(s.shardMB)} / ${fmt(s.limitMB)}`;
-  usage += ` · 我方 ${fmt(mine)}`;
-  if (!s.measured && others === 0) usage += " · 其它仓库未测量";
+  // 主界面只留两个用户看得懂的数；明细放到悬停提示里
+  let usage = `账号已用 ${fmt(s.usedMB)} / ${fmt(s.quotaMB)}（${pct.toFixed(1)}%）· 当前仓库 ${fmt(s.shardMB)} / ${fmt(s.limitMB)}`;
   const el = document.getElementById("usage");
   el.textContent = usage;
   el.title = s.measured
-    ? "账号占用由程序遍历账号内所有仓库统计（Gitee 无容量接口），测量于 " + new Date(s.measuredAt * 1000).toLocaleString()
-    : "尚未测量账号占用；接上 Gitee 后会自动统计，也可用 docvault usage 触发。";
+    ? `其中本工具管理的文档占 ${fmt(mine)}，账号里其它文件占 ${fmt(others)}；` +
+      "统计时间 " + new Date(s.measuredAt * 1000).toLocaleString()
+    : "尚未测量账号占用；接上 Gitee 后会自动统计。";
   capPDF = !!s.pdf;
   return s;
 }
