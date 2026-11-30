@@ -59,6 +59,8 @@ func main() {
 		err = cmdConfig(os.Args[2:])
 	case "ui":
 		err = cmdUI(os.Args[2:])
+	case "doctor":
+		err = cmdDoctor(os.Args[2:])
 	case "archive":
 		err = cmdArchive(os.Args[2:])
 	default:
@@ -89,6 +91,7 @@ func usage() {
   docvault mcp          （给 agent 调用的 stdio 服务）
   docvault ui [--port 8787] [--open]   （本机页面：文件、时间线、回滚）
   docvault archive <导出目录>          （导出全部历史，自包含）
+  docvault doctor                       （自检：是否配置好、容量、令牌）
   docvault config       （打印 MCP 客户端配置片段）
 
 工作目录默认取环境变量 DOCVAULT_ROOT，未设置则用当前目录。
@@ -296,11 +299,8 @@ func cmdStatus(args []string) error {
 }
 
 func cmdMCP(args []string) error {
-	a, err := app.Open(root())
-	if err != nil {
-		return err
-	}
-	return mcp.Serve(a, os.Stdin, os.Stdout)
+	// 未配置也要能启动：先由 agent 引导完成配置，再解锁全部工具。
+	return mcp.ServeLazy(root(), os.Stdin, os.Stdout)
 }
 
 func cmdArchive(args []string) error {
@@ -533,5 +533,29 @@ func cmdMerge(args []string) error {
 		return err
 	}
 	fmt.Printf("已汇合：%s → 第 %s 版（历史保留分叉）\n", v.Docs[0].Path, short(v.Hash))
+	return nil
+}
+
+func cmdDoctor(args []string) error {
+	r := root()
+	a, err := app.Open(r)
+	if err != nil {
+		fmt.Println("状态：还没配置")
+		fmt.Printf("工作目录：%s\n", r)
+		fmt.Printf("原因：%s\n", err)
+		fmt.Println("下一步：对 agent 说「帮我配置」，或手动执行 docvault init --name ... --email ...")
+		return nil
+	}
+	st := a.Status()
+	fmt.Printf("工作目录：%s\n", a.Root())
+	fmt.Printf("仓库：%d 个（已封存 %d），当前写入 %s\n", st.Shards, st.Sealed, st.Active)
+	fmt.Printf("容量：当前仓 %.1f MB / %.1f MB，全账号 %.1f MB\n", float64(st.ShardBytes)/(1<<20), float64(st.LimitBytes)/(1<<20), float64(st.UsedBytes)/(1<<20))
+	if os.Getenv("DOCVAULT_TOKEN") != "" {
+		fmt.Println("令牌：已设置")
+	} else {
+		fmt.Println("令牌：未设置（本机存档可用；接 Gitee 需要）")
+	}
+	fmt.Printf("已登记文件：%d 个\n", a.Files())
+	fmt.Println("状态：可以正常使用")
 	return nil
 }
