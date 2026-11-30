@@ -154,7 +154,8 @@ docvault ui --open        # 默认 127.0.0.1:8787
 | `config` | 打印 MCP 客户端配置 |
 | `install` | 自动写入助手的 MCP 配置 |
 | `sandbox` | 建一个可丢弃的演练环境 |
-| `doctor` | 自检：是否配置、容量、令牌 |
+| `doctor` | 自检：是否配置、容量、令牌来源 |
+| `uninstall` | 从各助手配置移除 docvault（先备份） |
 | `ui` | 本机页面 |
 
 ## 工作目录结构
@@ -178,7 +179,9 @@ docvault ui --open        # 默认 127.0.0.1:8787
 
 ## 安全
 
-- 私人令牌只从环境变量 `DOCVAULT_TOKEN` 读取，不写 `state.json`、不写日志
+- 私人令牌默认用 **Windows DPAPI 加密**保存在 `.docvault/cred`：只有当前 Windows 用户能解密，换用户/换机器解不开
+- 环境变量 `DOCVAULT_TOKEN` 优先于已保存的凭据；`state.json` 与日志里永远没有令牌
+- `docvault uninstall` 可以干净移除所有助手的 MCP 配置（先备份）
 - 有测试锁定：令牌出现在状态文件里就算失败
 - 身份只写**仓库级** `git config`（`.docvault/repos/<仓名>/config`），**不改你的全局 `.gitconfig`**
 - `docvault install` 写配置前先备份，遇到非法 JSON 直接拒绝，不会破坏已有助手配置

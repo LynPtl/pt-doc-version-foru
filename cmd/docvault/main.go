@@ -63,6 +63,8 @@ func main() {
 		err = cmdUI(os.Args[2:])
 	case "sandbox":
 		err = cmdSandbox(os.Args[2:])
+	case "uninstall":
+		err = cmdUninstall(os.Args[2:])
 	case "install":
 		err = cmdInstall(os.Args[2:])
 	case "doctor":
@@ -99,6 +101,7 @@ func usage() {
   docvault archive <导出目录>          （导出全部历史，自包含）
   docvault install [--workspace 目录] [--dry-run] [--list]   （自动写 MCP 配置）
   docvault sandbox [--dir 目录]        （建一个可丢弃的演练环境）
+  docvault uninstall [--dry-run]       （从各助手配置里移除 docvault）
   docvault doctor                       （自检：是否配置好、容量、令牌）
   docvault config       （打印 MCP 客户端配置片段）
 
@@ -544,6 +547,29 @@ func cmdMerge(args []string) error {
 	return nil
 }
 
+func cmdUninstall(args []string) error {
+	_, opts := splitArgs(args)
+	_, dry := opts["dry-run"]
+	results, err := install.Remove(dry)
+	if err != nil {
+		return err
+	}
+	n := 0
+	for _, r := range results {
+		if r.Changed {
+			fmt.Printf("✓ %s：%s\n  %s\n", r.Client, r.Note, r.Path)
+			n++
+		} else {
+			fmt.Printf("· %s：%s\n", r.Client, r.Note)
+		}
+	}
+	if n == 0 && !dry {
+		fmt.Println("没有找到需要移除的 docvault 配置。")
+	}
+	fmt.Println("\n文档和本地历史没有被删除；要删除工作目录请手动删除对应文件夹。")
+	return nil
+}
+
 func cmdDoctor(args []string) error {
 	r := root()
 	a, err := app.Open(r)
@@ -558,9 +584,12 @@ func cmdDoctor(args []string) error {
 	fmt.Printf("工作目录：%s\n", a.Root())
 	fmt.Printf("仓库：%d 个（已封存 %d），当前写入 %s\n", st.Shards, st.Sealed, st.Active)
 	fmt.Printf("容量：当前仓 %.1f MB / %.1f MB，全账号 %.1f MB\n", float64(st.ShardBytes)/(1<<20), float64(st.LimitBytes)/(1<<20), float64(st.UsedBytes)/(1<<20))
-	if os.Getenv("DOCVAULT_TOKEN") != "" {
-		fmt.Println("令牌：已设置")
-	} else {
+	switch a.TokenSource() {
+	case "env":
+		fmt.Println("令牌：来自环境变量 DOCVAULT_TOKEN")
+	case "saved":
+		fmt.Println("令牌：已加密保存（DPAPI，仅当前 Windows 用户可解密）")
+	default:
 		fmt.Println("令牌：未设置（本机存档可用；接 Gitee 需要）")
 	}
 	fmt.Printf("已登记文件：%d 个\n", a.Files())

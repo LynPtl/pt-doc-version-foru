@@ -15,6 +15,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 
+	"pt-doc-version-foru/internal/cred"
 	"pt-doc-version-foru/internal/diff"
 	"pt-doc-version-foru/internal/doc"
 	"pt-doc-version-foru/internal/index"
@@ -91,13 +92,14 @@ type state struct {
 
 // App 是一个工作目录上的完整会话。
 type App struct {
-	root  string
-	st    state
-	idx   *index.Index
-	repos map[string]*store.Repo
-	api   RepoAPI
-	token string
-	notes note.Generator
+	root        string
+	st          state
+	idx         *index.Index
+	repos       map[string]*store.Repo
+	api         RepoAPI
+	token       string
+	tokenSource string
+	notes       note.Generator
 }
 
 // Init 在工作目录上建立第一个分片仓与本地状态。
@@ -134,6 +136,18 @@ func Init(root string, o Options) (*App, error) {
 	}
 
 	a := &App{root: abs, st: st, repos: map[string]*store.Repo{}, api: o.API, token: o.Token, notes: o.Notes}
+	if o.Token != "" {
+		a.tokenSource = "provided"
+	} else {
+		a.tokenSource = "none"
+	}
+
+	// 令牌必须能跨进程使用：agent 每次 reload 都是新进程。用 DPAPI 加密落盘。
+	if o.Token != "" {
+		if err := cred.Open(filepath.Join(abs, stateDir)).Save(o.Token); err != nil && !errors.Is(err, cred.ErrUnsupported) {
+			return nil, fmt.Errorf("无法安全保存令牌: %w", err)
+		}
+	}
 	if a.notes == nil {
 		a.notes = generatorFromEnv()
 	}
@@ -176,7 +190,17 @@ func Open(root string) (*App, error) {
 		}
 		recovered = true
 	}
-	a := &App{root: abs, st: st, repos: map[string]*store.Repo{}, token: os.Getenv("DOCVAULT_TOKEN"), notes: generatorFromEnv()}
+	token := os.Getenv("DOCVAULT_TOKEN")
+	tokenSource := "env"
+	if token == "" {
+		if saved, err := cred.Open(filepath.Join(abs, stateDir)).Load(); err == nil && saved != "" {
+			token = saved
+			tokenSource = "saved"
+		} else {
+			tokenSource = "none"
+		}
+	}
+	a := &App{root: abs, st: st, repos: map[string]*store.Repo{}, token: token, notes: generatorFromEnv(), tokenSource: tokenSource}
 	if st.Provider == "gitee" && a.token != "" {
 		a.api = remote.NewGitee(st.Username, a.token)
 	}
@@ -217,6 +241,12 @@ func (a *App) Root() string { return a.root }
 
 // Active 返回当前可写入的分片仓名。
 func (a *App) Active() string { return a.st.Active }
+
+// HasToken 表示当前进程是否拿得到令牌（环境变量或已保存的凭据）。
+func (a *App) HasToken() bool { return a.token != "" }
+
+// TokenSource 返回令牌来源：env / saved / none。
+func (a *App) TokenSource() string { return a.tokenSource }
 
 // Files 返回已登记的文件数。
 func (a *App) Files() int { return a.idx.Len() }
