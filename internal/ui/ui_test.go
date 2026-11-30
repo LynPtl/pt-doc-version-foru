@@ -335,3 +335,37 @@ func TestStatusReportsAccountQuota(t *testing.T) {
 		t.Fatalf("limitMB = %v, want 450", st.LimitMB)
 	}
 }
+
+func TestSyncEndpointPushesPending(t *testing.T) {
+	remote := t.TempDir()
+	root := t.TempDir()
+	a, err := app.Init(root, app.Options{
+		Author: app.Author{Name: "文员", Email: "c@example.com"},
+		Remote: remote,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bare := filepath.Join(remote, "docs-001.git")
+	if _, err := git.PlainInit(bare, true); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(root, "a.txt"), []byte("x"), 0o644)
+	if _, err := a.Checkin([]string{"a.txt"}, "初稿"); err != nil {
+		t.Fatal(err)
+	}
+
+	s := New(a)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/sync?k="+s.Key(), strings.NewReader("{}")))
+	if rec.Code != 200 {
+		t.Fatalf("sync failed: %d %s", rec.Code, rec.Body.String())
+	}
+	br, err := git.PlainOpen(bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := br.Head(); err != nil {
+		t.Fatalf("remote has no head: %v", err)
+	}
+}
