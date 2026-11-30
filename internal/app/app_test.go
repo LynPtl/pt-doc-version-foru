@@ -361,3 +361,44 @@ func TestRestoreSkipsAutosaveWhenClean(t *testing.T) {
 		t.Fatalf("干净文件回滚应只多 1 条（回滚本身），实际 %d → %d", len(before), len(after))
 	}
 }
+
+// 说明可以事后重写：历史不改，只覆盖显示文字，并且重启后还在。
+func TestSetNoteOverridesDisplayedNote(t *testing.T) {
+	a, root := newApp(t, Options{})
+	put(t, root, "a.txt", "v1")
+	vs, err := a.Checkin([]string{"a.txt"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := vs[0].Hash
+
+	if err := a.SetNote("a.txt", h[:7], "领导能看懂的一句话"); err != nil {
+		t.Fatalf("SetNote: %v", err)
+	}
+	log, err := a.Log("a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if log[0].Note != "领导能看懂的一句话" {
+		t.Fatalf("note = %q", log[0].Note)
+	}
+
+	if err := a.SetNote("a.txt", "zzzzzz", "x"); err == nil {
+		t.Fatal("不存在的版本应该被拒绝")
+	}
+	if err := a.SetNote("a.txt", h[:7], "   "); err == nil {
+		t.Fatal("空说明应该被拒绝")
+	}
+
+	a2, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log2, err := a2.Log("a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if log2[0].Note != "领导能看懂的一句话" {
+		t.Fatalf("重启后说明丢了：%q", log2[0].Note)
+	}
+}

@@ -540,6 +540,15 @@ func (a *App) Log(path string) ([]store.Version, error) {
 		// 同一秒内：后建的分片仓更新
 		return out[i].Repo > out[j].Repo
 	})
+	// 提交信息不能改，但用户可以事后让助手把说明写得更像人话；
+	// 覆盖只存在本地 notes.json，键是版本哈希。
+	if ov := a.loadNotes(); len(ov) > 0 {
+		for i := range out {
+			if s, ok := ov[out[i].Hash]; ok && s != "" {
+				out[i].Note = s
+			}
+		}
+	}
 	return out, nil
 }
 
@@ -832,6 +841,67 @@ func (a *App) allDocs() ([]msg.Doc, error) {
 
 func (a *App) indexPath() string {
 	return filepath.Join(a.root, stateDir, indexFile)
+}
+
+func (a *App) notesPath() string {
+	return filepath.Join(a.root, stateDir, "notes.json")
+}
+
+// loadNotes 读本地说明覆盖表；没有文件时返回 nil。
+func (a *App) loadNotes() map[string]string {
+	b, err := os.ReadFile(a.notesPath())
+	if err != nil {
+		return nil
+	}
+	m := map[string]string{}
+	if json.Unmarshal(b, &m) != nil {
+		return nil
+	}
+	return m
+}
+
+// SetNote 重写某个版本的说明。
+// 提交信息本身改不了（那是历史），所以覆盖表单独存放，键是版本哈希。
+// version 可以是完整哈希，也可以是唯一前缀。
+func (a *App) SetNote(path, version, text string) error {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return errors.New("说明不能为空")
+	}
+	vs, err := a.Log(path)
+	if err != nil {
+		return err
+	}
+	full := ""
+	ver := strings.ToLower(strings.TrimSpace(version))
+	if ver == "" {
+		return errors.New("请给出要改说明的版本号")
+	}
+	for _, v := range vs {
+		if strings.HasPrefix(v.Hash, ver) || strings.EqualFold(v.Hash, ver) {
+			if full != "" {
+				return fmt.Errorf("版本号 %s 太短，匹配到不止一个版本", version)
+			}
+			full = v.Hash
+		}
+	}
+	if full == "" {
+		return fmt.Errorf("这个文件下找不到版本 %s", version)
+	}
+	m := a.loadNotes()
+	if m == nil {
+		m = map[string]string{}
+	}
+	m[full] = text
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := a.notesPath() + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, a.notesPath())
 }
 
 // relAll 把用户给的路径规范成工作目录内的相对路径。

@@ -371,3 +371,60 @@ func TestSyncEndpointPushesPending(t *testing.T) {
 		t.Fatalf("remote has no head: %v", err)
 	}
 }
+
+// 页面能直接改某一版的说明，不必经过助手。
+func TestNoteEndpointRewritesNote(t *testing.T) {
+	s, root := newUI(t)
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	vs, err := s.app.Checkin([]string{"a.txt"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{"path": "a.txt", "version": vs[0].Hash[:7], "note": "改过的说明"})
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/note?k="+s.Key(), bytes.NewReader(body)))
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/versions?k="+s.Key()+"&path=a.txt", nil))
+	var out struct {
+		Versions []struct {
+			Note string `json:"note"`
+		} `json:"versions"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Versions) == 0 || out.Versions[0].Note != "改过的说明" {
+		t.Fatalf("unexpected versions: %s", rec.Body.String())
+	}
+}
+
+// 时间线摘要接口在没法解析的文本文件上也不能报错。
+func TestBriefsEndpointToleratesPlainText(t *testing.T) {
+	s, root := newUI(t)
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.app.Checkin([]string{"a.txt"}, "第一版"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("v2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.app.Checkin([]string{"a.txt"}, "第二版"); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/briefs?k="+s.Key()+"&path=a.txt", nil))
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"ok":true`) {
+		t.Fatalf("bad body: %s", rec.Body.String())
+	}
+}
