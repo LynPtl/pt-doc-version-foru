@@ -27,6 +27,8 @@ func main() {
 		err = cmdInit(os.Args[2:])
 	case "checkin":
 		err = cmdCheckin(os.Args[2:])
+	case "prepare":
+		err = cmdPrepare(os.Args[2:])
 	case "log":
 		err = cmdLog(os.Args[2:])
 	case "restore":
@@ -50,7 +52,8 @@ func usage() {
 用法：
   docvault init    [--root 工作目录] [--name 张三] [--email z@example.com]
                    [--remote 远端基地址] [--limit-mb 450]
-  docvault checkin --note "改了什么" <文件...>
+  docvault checkin [--note "改了什么"] <文件...>
+  docvault prepare <文件...>
   docvault log     <文件>
   docvault restore <文件> <版本号>
   docvault status
@@ -132,11 +135,8 @@ func cmdInit(args []string) error {
 
 func cmdCheckin(args []string) error {
 	fs := flag.NewFlagSet("checkin", flag.ExitOnError)
-	note := fs.String("note", "", "这一版改了什么")
+	note := fs.String("note", "", "这一版改了什么（省略则按段落差异自动生成）")
 	fs.Parse(args)
-	if *note == "" {
-		return errors.New("必须用 --note 说明这一版改了什么")
-	}
 	if fs.NArg() == 0 {
 		return errors.New("请指定要存档的文件")
 	}
@@ -163,6 +163,38 @@ func cmdCheckin(args []string) error {
 		}
 	}
 	printCapacity(a)
+	return nil
+}
+
+func cmdPrepare(args []string) error {
+	if len(args) == 0 {
+		return errors.New("用法：docvault prepare <文件...>")
+	}
+	a, err := app.Open(root())
+	if err != nil {
+		return err
+	}
+	props, err := a.Prepare(args)
+	if err != nil {
+		return err
+	}
+
+	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "文件\t预填说明\t差异")
+	for _, p := range props {
+		note := p.Note
+		switch {
+		case p.Unsupported:
+			note = "（无法比对内容，请手填）"
+		case note == "":
+			note = "（无变化）"
+		}
+		fmt.Fprintf(w, "%s\t%s\t+%d −%d ~%d\n", p.Path, note, p.Added, p.Removed, p.Modified)
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	fmt.Println("确认无误后执行：docvault checkin <文件...>（不加 --note 即采用上面的说明）")
 	return nil
 }
 
