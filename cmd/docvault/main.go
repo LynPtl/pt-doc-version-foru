@@ -1,6 +1,6 @@
 // docvault：文员的文档存档工具。
 //
-// M0 只提供四个命令：init / checkin / log / restore。
+// M1 命令：init / checkin / log / restore / status / sync。
 package main
 
 import (
@@ -30,6 +30,10 @@ func main() {
 		err = cmdLog(os.Args[2:])
 	case "restore":
 		err = cmdRestore(os.Args[2:])
+	case "status":
+		err = cmdStatus(os.Args[2:])
+	case "sync":
+		err = cmdSync(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -43,12 +47,16 @@ func main() {
 func usage() {
 	fmt.Fprint(os.Stderr, strings.TrimSpace(`
 用法：
-  docvault init    --root <工作目录> [--repo docs-001] [--name 张三] [--email z@example.com]
+  docvault init    [--root 工作目录] [--name 张三] [--email z@example.com]
+                   [--remote 远端基地址] [--limit-mb 450]
   docvault checkin --note "改了什么" <文件...>
   docvault log     <文件>
   docvault restore <文件> <版本号>
+  docvault status
+  docvault sync
 
 工作目录默认取环境变量 DOCVAULT_ROOT，未设置则用当前目录。
+远端基地址为空时只做本地版本库；每个分片仓推送到 <基地址>/<仓名>.git。
 `)+"\n")
 }
 
@@ -62,19 +70,28 @@ func root() string {
 func cmdInit(args []string) error {
 	fs := flag.NewFlagSet("init", flag.ExitOnError)
 	r := fs.String("root", root(), "工作目录")
-	repo := fs.String("repo", "docs-001", "分片仓名")
 	name := fs.String("name", "", "提交者姓名")
 	email := fs.String("email", "", "提交者邮箱")
+	remote := fs.String("remote", "", "远端基地址（可为本地裸仓库目录）")
+	limitMB := fs.Int64("limit-mb", 450, "单仓封存阈值（MB）")
 	fs.Parse(args)
 
 	if *name == "" || *email == "" {
 		return errors.New("必须提供 --name 和 --email（审计里要记录谁改的）")
 	}
-	a, err := app.Init(*r, *repo, app.Author{Name: *name, Email: *email})
+
+	a, err := app.Init(*r, app.Options{
+		Author:     app.Author{Name: *name, Email: *email},
+		Remote:     *remote,
+		LimitBytes: *limitMB << 20,
+	})
 	if err != nil {
 		return err
 	}
-	fmt.Printf("已初始化：%s（仓库 %s）\n", a.Root(), a.RepoName())
+	fmt.Printf("已初始化：%s\n当前仓库：%s（封存阈值 %d MB）\n", a.Root(), a.Active(), *limitMB)
+	if *remote != "" {
+		fmt.Printf("远端：%s/<仓名>.git\n", strings.TrimRight(*remote, "/"))
+	}
 	fmt.Println("下一步：把文档放进这个目录，然后 docvault checkin --note \"首次存档\" 文件名")
 	return nil
 }
@@ -94,7 +111,7 @@ func cmdCheckin(args []string) error {
 	if err != nil {
 		return err
 	}
-	v, cerr := a.Checkin(fs.Args(), *note)
+	vs, cerr := a.Checkin(fs.Args(), *note)
 	if errors.Is(cerr, store.ErrNoChange) {
 		fmt.Println("没有需要存档的改动（内容与上一版相同）")
 		return nil
@@ -102,9 +119,16 @@ func cmdCheckin(args []string) error {
 	if cerr != nil {
 		return cerr
 	}
-	for _, d := range v.Docs {
-		fmt.Printf("已存档 %s → 第 %s 版\n", d.Path, short(v.Hash))
+
+	for _, v := range vs {
+		for _, d := range v.Docs {
+			fmt.Printf("已存档 %s → 第 %s 版\n", d.Path, short(v.Hash))
+		}
+		if v.CarriedFrom != "" {
+			fmt.Printf("  （承接自 %s，历史仍可查到）\n", v.CarriedFrom)
+		}
 	}
+	printCapacity(a)
 	return nil
 }
 
@@ -126,9 +150,13 @@ func cmdLog(args []string) error {
 	}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "时间\t版本\t说明")
+	fmt.Fprintln(w, "时间\t版本\t说明\t仓库")
 	for _, v := range vs {
-		fmt.Fprintf(w, "%s\t%s\t%s\n", v.Time.Format("2006-01-02 15:04"), short(v.Hash), v.Note)
+		note := v.Note
+		if v.CarriedFrom != "" {
+			note += "（承接）"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", v.Time.Format("2006-01-02 15:04"), short(v.Hash), note, v.Repo)
 	}
 	return w.Flush()
 }
@@ -145,10 +173,47 @@ func cmdRestore(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("已恢复 %s（新版本 %s）\n", v.Docs[0].Path, short(v.Hash))
+	fmt.Printf("已恢复 %s（新版本 %s，在 %s）\n", v.Docs[0].Path, short(v.Hash), v.Repo)
 	fmt.Println("历史没有被改写，这次恢复本身也是一条新记录。")
 	return nil
 }
+
+func cmdStatus(args []string) error {
+	a, err := app.Open(root())
+	if err != nil {
+		return err
+	}
+	printCapacity(a)
+	st := a.Status()
+	fmt.Printf("仓库数：%d（已封存 %d）\n", st.Shards, st.Sealed)
+	if st.Pending {
+		fmt.Println("有未推送的提交，运行 docvault sync 重试")
+	}
+	return nil
+}
+
+func cmdSync(args []string) error {
+	a, err := app.Open(root())
+	if err != nil {
+		return err
+	}
+	if err := a.Sync(); err != nil {
+		return err
+	}
+	fmt.Println("已推送全部分片仓")
+	return nil
+}
+
+func printCapacity(a *app.App) {
+	st := a.Status()
+	fmt.Printf("容量：当前仓 %s %.1f MB / %.1f MB，全账号 %.1f MB\n",
+		st.Active, toMB(st.ShardBytes), toMB(st.LimitBytes), toMB(st.UsedBytes))
+	if st.Pending {
+		fmt.Println("提示：有未推送的提交，运行 docvault sync 重试")
+	}
+}
+
+func toMB(b int64) float64 { return float64(b) / (1 << 20) }
 
 // short 取版本号前 7 位，便于口头传达。
 func short(hash string) string {
