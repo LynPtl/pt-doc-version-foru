@@ -22,7 +22,12 @@
 
 给非技术用户的路径只有三步，配置全由 agent 问出来：
 
-1. 把 `docvault.exe` 和 `安装.bat` 放在同一个文件夹（例如 `D:\tools\`）。
+1. 把这一组文件放在同一个文件夹（例如 `D:\tools\`）：
+
+```
+docvault.exe      安装.bat      install.ps1
+                  卸载.bat      uninstall.ps1
+```
 2. **双击 `安装.bat`**，回车确认文档文件夹。
    它会自动找到 Pi / Claude Desktop / omp 的 MCP 配置并写入，**原文件先备份**；
    从没配过 MCP 的客户端也会被识别（判据是"装了没有"，不是"有没有配置文件"）。
@@ -56,6 +61,15 @@ docvault sandbox
 
 > 安装脚本分两层：`安装.bat` 只做启动（纯 ASCII，避免 cmd 的代码页问题），
 > 中文界面在 `install.ps1` 里（UTF-8 BOM）。公司禁用 PowerShell 时，直接跑 `docvault install --workspace <目录>`。
+
+## 卸载
+
+双击 **`卸载.bat`**：
+
+1. 从 pi / Claude Desktop / omp 的配置里移除 `docvault`（每个文件先备份，其它 server 不动）
+2. 再问一句「是否同时删除版本历史」——选是只删 `.docvault` 目录，**文档一个都不会删**
+
+命令行等价：`docvault uninstall [--dry-run]`。
 
 ## 手动配置（IT 用）
 

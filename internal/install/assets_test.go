@@ -47,7 +47,8 @@ func TestUninstallBatchTargetsUninstallScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(b) < 3 || b[0] != 0xEF || b[1] != 0xBB || b[2] != 0xBF {
-		t.Fatal("install.ps1 must start with a UTF-8 BOM")
+	s := string(b)
+	if !strings.Contains(s, `"%~dp0uninstall.ps1"`) {
+		t.Fatalf("卸载.bat must call %%~dp0uninstall.ps1:\n%s", s)
 	}
 }
