@@ -560,4 +560,6 @@ repo: docs-011
 
 **并发安全**：同一工作目录被多个 agent 同时打开时（STDIO 一个客户端一个进程），写操作通过 `.docvault/lock` 串行化；陈旧锁 15 分钟后自动回收。没有这把锁，两个进程会同时改同一棵树。
 
+**预览引擎**：默认内置 HTML 渲染（纯 Go 解析 OOXML，零依赖）；检测到 LibreOffice 时自动升级为 PDF（真排版），转换在本机、按内容哈希缓存（512 MB 上限），失败自动回落 HTML。`soffice` 路径可用 `DOCVAULT_SOFFICE` 指定。
+
 **尚未实现**：归档包的只读挂载（`MANIFEST.json` 里已带 doc_id 映射与读取说明，导出包本身可直接用 git 打开）。

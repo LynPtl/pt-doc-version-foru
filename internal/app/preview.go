@@ -3,9 +3,12 @@ package app
 // 只读预览：看某个历史版本的内容，不改工作区、不产生新提交。
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"pt-doc-version-foru/internal/diff"

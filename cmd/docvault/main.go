@@ -23,6 +23,7 @@ import (
 
 	"pt-doc-version-foru/internal/app"
 	"pt-doc-version-foru/internal/remote"
+	"pt-doc-version-foru/internal/render"
 	"pt-doc-version-foru/internal/store"
 )
 
@@ -591,6 +592,11 @@ func cmdDoctor(args []string) error {
 		fmt.Println("令牌：已加密保存（DPAPI，仅当前 Windows 用户可解密）")
 	default:
 		fmt.Println("令牌：未设置（本机存档可用；接 Gitee 需要）")
+	}
+	if exe, ok := render.FindSoffice(); ok {
+		fmt.Printf("预览引擎：LibreOffice（%s）\n", exe)
+	} else {
+		fmt.Println("预览引擎：内置 HTML（未检测到 LibreOffice；装它会得到更接近原稿的排版）")
 	}
 	fmt.Printf("已登记文件：%d 个\n", a.Files())
 	fmt.Println("状态：可以正常使用")

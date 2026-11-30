@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"pt-doc-version-foru/internal/app"
+	"pt-doc-version-foru/internal/render"
 )
 
 //go:embed index.html
@@ -78,6 +79,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/preview", s.guard(s.handlePreview))
 	mux.HandleFunc("/api/download", s.guard(s.handleDownload))
 	mux.HandleFunc("/api/render", s.guard(s.handleRender))
+	mux.HandleFunc("/api/pdf", s.guard(s.handlePDF))
 	mux.HandleFunc("/api/diff", s.guard(s.handleDiffVersions))
 	mux.HandleFunc("/api/checkin", s.guard(s.handleCheckin))
 	mux.HandleFunc("/api/restore", s.guard(s.handleRestore))
@@ -115,8 +117,10 @@ func fail(w http.ResponseWriter, err error) {
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.app.Status()
+	_, hasOffice := render.FindSoffice()
 	writeJSON(w, 200, map[string]any{
 		"ok":      true,
+		"pdf":     hasOffice,
 		"active":  st.Active,
 		"shardMB": float64(st.ShardBytes) / (1 << 20),
 		"usedMB":  float64(st.UsedBytes) / (1 << 20),
@@ -193,6 +197,22 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "preview": pv})
+}
+
+func (s *Server) handlePDF(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	pdf, available, err := s.app.PDFVersion(q.Get("path"), q.Get("version"))
+	if !available {
+		writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "未安装 LibreOffice，改用内置排版预览"})
+		return
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", "inline; filename=preview.pdf")
+	w.Write(pdf)
 }
 
 func (s *Server) handleRender(w http.ResponseWriter, r *http.Request) {

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"pt-doc-version-foru/internal/render"
 )
 
 func TestPreviewDoesNotTouchWorktree(t *testing.T) {

@@ -48,6 +48,11 @@
            background: var(--panel); border: 1px solid var(--border); padding: 8px 14px;
            border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.12); display: none; max-width: 80vw; }
   .toast.show { display: block; }
+  #top-btn { position: fixed; right: 22px; bottom: 22px; width: 38px; height: 38px; border-radius: 50%;
+             padding: 0; font-size: 16px; display: none; box-shadow: 0 2px 10px rgba(0,0,0,.18); z-index: 20; }
+  #top-btn.show { display: block; }
+  iframe.docpdf { width: calc(100% - 40px); height: 72vh; margin: 8px 20px 30px; border: 1px solid var(--border);
+                  border-radius: 4px; background: #fff; }
   .toast.err { color: var(--danger); }
   .hint { color: var(--muted); font-size: 12px; padding: 0 20px 12px; }
   .para { padding: 6px 20px 30px; line-height: 1.8; }
@@ -95,11 +100,15 @@
   </div>
 </main>
 
+<button id="top-btn" title="回到顶部">↑</button>
 <div class="toast" id="toast"></div>
 
 <script>
 const key = new URLSearchParams(location.search).get("k") || "";
 let current = null;
+let capPDF = false;
+let previewAsPDF = true;
+let lastPdfURL = null;
 
 async function apiForm(path, formData) {
   const r = await fetch(path, { method: "POST", body: formData, headers: { "X-Docvault-Key": key } });
@@ -134,6 +143,7 @@ async function loadStatus() {
   const used = s.usedMB >= 1024 ? (s.usedMB / 1024).toFixed(2) + " GB" : s.usedMB.toFixed(1) + " MB";
   const limit = s.limitMB >= 1024 ? (s.limitMB / 1024).toFixed(0) + " GB" : s.limitMB.toFixed(0) + " MB";
   document.getElementById("usage").textContent = `已用 ${used} / ${limit}`;
+  capPDF = !!s.pdf;
   return s;
 }
 
@@ -248,9 +258,25 @@ async function showPreview(path, v, prevHash) {
     } catch (e) { /* 退回文本 */ }
   }
 
+  const pdfUrl = "/api/pdf?k=" + encodeURIComponent(key) +
+    "&path=" + encodeURIComponent(path) + "&version=" + encodeURIComponent(v.hash);
+
+  let pdfBlobURL = null;
+  if (!pv.unsupported && capPDF && previewAsPDF) {
+    // 先取回 PDF 再判断：转换失败就退回 HTML，避免 iframe 里显示报错文本
+    try {
+      const resp = await fetch(pdfUrl);
+      if (resp.ok && (resp.headers.get("content-type") || "").includes("pdf")) {
+        pdfBlobURL = URL.createObjectURL(await resp.blob());
+      }
+    } catch (e) { /* 退回 HTML */ }
+  }
+
   let body;
   if (pv.unsupported) {
     body = '<div class="hint">这类文件只能下载后用 Word 打开，页面无法显示内容。</div>';
+  } else if (pdfBlobURL) {
+    body = `<iframe class="docpdf" src="${pdfBlobURL}" title="PDF 预览"></iframe>`;
   } else if (rendered) {
     body = '<div class="docview">' + rendered + "</div>";
   } else {
@@ -258,11 +284,15 @@ async function showPreview(path, v, prevHash) {
     if (pv.truncated) body += '<div class="hint">内容较长，只显示前 300 段。</div>';
   }
 
+  if (lastPdfURL) { URL.revokeObjectURL(lastPdfURL); lastPdfURL = null; }
+  if (pdfBlobURL) lastPdfURL = pdfBlobURL;
+
   box.innerHTML = `<h2>${esc(path)} · ${esc(v.time)}</h2>
     <div class="hint">${esc(v.note || "（无说明）")} · ${kb} KB · ${esc(v.short)}</div>
     <div class="bar">
       <button id="dl" class="primary">下载这一版</button>
       ${prevHash ? '<button id="diff-prev">与上一版对比</button>' : ""}
+      ${capPDF ? '<button id="toggle-view"></button>' : ""}
       <button id="back">返回历史</button>
     </div>
     ${body}`;
@@ -272,6 +302,11 @@ async function showPreview(path, v, prevHash) {
       "&path=" + encodeURIComponent(path) + "&version=" + encodeURIComponent(v.hash);
   };
   document.getElementById("back").onclick = () => selectFile(path);
+  if (capPDF) {
+    const t = document.getElementById("toggle-view");
+    t.textContent = previewAsPDF ? "看 HTML 版" : "看排版版";
+    t.onclick = () => { previewAsPDF = !previewAsPDF; showPreview(path, v, prevHash); };
+  }
   if (prevHash) {
     document.getElementById("diff-prev").onclick = () => showVersionDiff(path, prevHash, v.hash);
   }
@@ -288,7 +323,9 @@ async function showVersionDiff(path, a, b) {
 
   const label = { add: "新增", remove: "删除", modify: "修改" };
   box.innerHTML = `<h2>${esc(path)} · 这一版改了什么</h2>
+    <div class="bar"><button id="back-top">← 返回历史</button></div>
     <div class="hint">对比的是上一个版本。回滚请用「回到这版」。</div>`;
+  document.getElementById("back-top").onclick = () => selectFile(path);
   if (!changes.length) {
     box.innerHTML += '<div class="empty">两版内容相同。</div>';
   }
@@ -393,6 +430,21 @@ document.getElementById("save-all").onclick = async () => {
     await refresh();
   } catch (e) { toast(e.message, true); }
 };
+
+const detailEl = () => document.getElementById("detail");
+const topBtn = document.getElementById("top-btn");
+document.addEventListener("DOMContentLoaded", () => {
+  const d = detailEl();
+  if (d) {
+    d.addEventListener("scroll", () => {
+      topBtn.classList.toggle("show", d.scrollTop > 120);
+    });
+  }
+});
+topBtn.onclick = () => detailEl().scrollTo({ top: 0, behavior: "smooth" });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && current) selectFile(current);
+});
 
 function esc(s) {
   return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
