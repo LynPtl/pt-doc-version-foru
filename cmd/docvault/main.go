@@ -18,6 +18,7 @@ import (
 
 	"pt-doc-version-foru/internal/install"
 	"pt-doc-version-foru/internal/mcp"
+	"pt-doc-version-foru/internal/sandbox"
 	"pt-doc-version-foru/internal/ui"
 
 	"pt-doc-version-foru/internal/app"
@@ -60,6 +61,8 @@ func main() {
 		err = cmdConfig(os.Args[2:])
 	case "ui":
 		err = cmdUI(os.Args[2:])
+	case "sandbox":
+		err = cmdSandbox(os.Args[2:])
 	case "install":
 		err = cmdInstall(os.Args[2:])
 	case "doctor":
@@ -95,6 +98,7 @@ func usage() {
   docvault ui [--port 8787] [--open]   （本机页面：文件、时间线、回滚）
   docvault archive <导出目录>          （导出全部历史，自包含）
   docvault install [--workspace 目录] [--dry-run] [--list]   （自动写 MCP 配置）
+  docvault sandbox [--dir 目录]        （建一个可丢弃的演练环境）
   docvault doctor                       （自检：是否配置好、容量、令牌）
   docvault config       （打印 MCP 客户端配置片段）
 
@@ -626,5 +630,30 @@ func cmdInstall(args []string) error {
 
 	fmt.Printf("\n文档文件夹：%s\n", ws)
 	fmt.Println("接下来：打开（或重启）助手，说「帮我配置文档存档」。")
+	return nil
+}
+
+func cmdSandbox(args []string) error {
+	_, opts := splitArgs(args)
+	dir := opts["dir"]
+	if dir == "" {
+		dir = filepath.Join(os.TempDir(), "docvault-sandbox")
+	}
+	res, err := sandbox.Create(dir)
+	if err != nil {
+		return err
+	}
+	fmt.Println("沙箱已就绪（可随时删除，不影响任何真实数据）：")
+	fmt.Printf("  工作区：%s\n", res.Workspace)
+	fmt.Printf("  远端：  %s（本地裸仓库，模拟 Gitee）\n", res.Remote)
+	fmt.Printf("  文件：  %d 个，已存 2 个版本\n\n", res.Files)
+	fmt.Println("接着可以这样试：")
+	fmt.Printf("  set DOCVAULT_ROOT=%s\n", res.Workspace)
+	fmt.Println("  docvault log 合同/华东框架协议.docx")
+	fmt.Println("  docvault ui --open")
+	fmt.Println("  docvault status")
+	fmt.Println()
+	fmt.Printf("重置：docvault sandbox --dir %s\n", dir)
+	fmt.Printf("删除：rmdir /s /q %s\n", dir)
 	return nil
 }
