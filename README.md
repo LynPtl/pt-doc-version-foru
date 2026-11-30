@@ -163,6 +163,8 @@ docvault ui --open        # 默认 127.0.0.1:8787
 
 - 私人令牌只从环境变量 `DOCVAULT_TOKEN` 读取，不写 `state.json`、不写日志
 - 有测试锁定：令牌出现在状态文件里就算失败
+- 身份只写**仓库级** `git config`（`.docvault/repos/<仓名>/config`），**不改你的全局 `.gitconfig`**
+- `docvault install` 写配置前先备份，遇到非法 JSON 直接拒绝，不会破坏已有助手配置
 - 本机页面绑定 `127.0.0.1` 并校验访问密钥
 - 跨进程写锁：多个 agent 同时打开同一工作目录时不会写坏数据
 

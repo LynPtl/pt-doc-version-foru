@@ -16,6 +16,7 @@ import (
 
 	"path/filepath"
 
+	"pt-doc-version-foru/internal/install"
 	"pt-doc-version-foru/internal/mcp"
 	"pt-doc-version-foru/internal/ui"
 
@@ -59,6 +60,8 @@ func main() {
 		err = cmdConfig(os.Args[2:])
 	case "ui":
 		err = cmdUI(os.Args[2:])
+	case "install":
+		err = cmdInstall(os.Args[2:])
 	case "doctor":
 		err = cmdDoctor(os.Args[2:])
 	case "archive":
@@ -91,6 +94,7 @@ func usage() {
   docvault mcp          （给 agent 调用的 stdio 服务）
   docvault ui [--port 8787] [--open]   （本机页面：文件、时间线、回滚）
   docvault archive <导出目录>          （导出全部历史，自包含）
+  docvault install [--workspace 目录] [--dry-run] [--list]   （自动写 MCP 配置）
   docvault doctor                       （自检：是否配置好、容量、令牌）
   docvault config       （打印 MCP 客户端配置片段）
 
@@ -557,5 +561,70 @@ func cmdDoctor(args []string) error {
 	}
 	fmt.Printf("已登记文件：%d 个\n", a.Files())
 	fmt.Println("状态：可以正常使用")
+	return nil
+}
+
+func cmdInstall(args []string) error {
+	_, opts := splitArgs(args)
+	if _, ok := opts["list"]; ok {
+		d := install.Detected()
+		if len(d) == 0 {
+			fmt.Println("没有检测到已安装的助手配置。")
+			return nil
+		}
+		fmt.Println("检测到：")
+		for _, s := range d {
+			fmt.Println("  " + s)
+		}
+		return nil
+	}
+
+	ws := opts["workspace"]
+	if ws == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return errors.New("请用 --workspace 指定文档文件夹")
+		}
+		ws = filepath.Join(home, "Documents", "我的文档")
+	}
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		return err
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	_, dry := opts["dry-run"]
+
+	results, err := install.Install(exe, ws, dry)
+	if err != nil {
+		return err
+	}
+	installed := 0
+	for _, r := range results {
+		if r.Changed {
+			fmt.Printf("✓ %s：%s\n  %s\n", r.Client, r.Note, r.Path)
+			installed++
+		} else if r.Note == "未安装，跳过" {
+			fmt.Printf("· %s：%s\n", r.Client, r.Note)
+		} else {
+			fmt.Printf("✓ %s：%s\n", r.Client, r.Note)
+		}
+	}
+
+	if installed == 0 && len(results) == 0 {
+		p, err := install.WriteHandoff(exe, ws)
+		if err != nil {
+			return err
+		}
+		fmt.Println("没有检测到可直接写入的助手。已生成配置文件：")
+		fmt.Println("  " + p)
+		fmt.Println("请把它交给 IT 贴进助手的 MCP 设置（只需一次）。")
+		return nil
+	}
+
+	fmt.Printf("\n文档文件夹：%s\n", ws)
+	fmt.Println("接下来：打开（或重启）助手，说「帮我配置文档存档」。")
 	return nil
 }
