@@ -1,34 +1,51 @@
 package install
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-// 回归：安装入口必须是纯 ASCII + CRLF。cmd.exe 用 OEM 代码页解析 .bat，
+// 回归：安装/卸载入口必须是纯 ASCII + CRLF。cmd.exe 用 OEM 代码页解析 .bat，
 // 中文和制表符会让整行错位，连 "%~dp0" 都会被吞掉（真实踩过）。
-func TestBatchLauncherIsAsciiAndCRLF(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "安装.bat"))
-	if err != nil {
-		t.Fatalf("read bat: %v", err)
-	}
-	for i, c := range b {
-		if c > 127 {
-			t.Fatalf("non-ASCII byte at %d (0x%02x): batch must stay ASCII", i, c)
+func TestBatchLaunchersAreAsciiAndCRLF(t *testing.T) {
+	for _, name := range []string{"安装.bat", "卸载.bat"} {
+		b, err := os.ReadFile(filepath.Join("..", "..", name))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
 		}
-	}
-	if len(b) < 2 || b[len(b)-2] != '\r' {
-		t.Fatal("batch must use CRLF line endings")
+		for i, c := range b {
+			if c > 127 {
+				t.Fatalf("%s: non-ASCII byte at %d (0x%02x)", name, i, c)
+			}
+		}
+		if len(b) < 2 || b[len(b)-2] != '\r' {
+			t.Fatalf("%s: must use CRLF line endings", name)
+		}
 	}
 }
 
 // PowerShell 脚本则相反：必须带 UTF-8 BOM，否则 Windows PowerShell 5.1
 // 会按 ANSI 读，中文变成乱码。
-func TestPowerShellScriptHasUTF8BOM(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "install.ps1"))
+func TestPowerShellScriptsHaveUTF8BOM(t *testing.T) {
+	for _, name := range []string{"install.ps1", "uninstall.ps1"} {
+		b, err := os.ReadFile(filepath.Join("..", "..", name))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !bytes.HasPrefix(b, []byte{0xEF, 0xBB, 0xBF}) {
+			t.Fatalf("%s: must start with a UTF-8 BOM", name)
+		}
+	}
+}
+
+// 卸载.bat 必须真的调 uninstall.ps1，别复制粘贴成 install。
+func TestUninstallBatchTargetsUninstallScript(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "卸载.bat"))
 	if err != nil {
-		t.Fatalf("read ps1: %v", err)
+		t.Fatal(err)
 	}
 	if len(b) < 3 || b[0] != 0xEF || b[1] != 0xBB || b[2] != 0xBF {
 		t.Fatal("install.ps1 must start with a UTF-8 BOM")
