@@ -109,3 +109,31 @@ func TestRollCreatesRemoteShard(t *testing.T) {
 		t.Fatalf("roll must create docs-002 remotely, created=%v", api.created)
 	}
 }
+
+// 令牌必须能跨进程使用：agent 每次 /mcp reload 都是新进程。
+func TestTokenSurvivesReopen(t *testing.T) {
+	t.Setenv("DOCVAULT_TOKEN", "")
+	root := t.TempDir()
+	api := &fakeAPI{}
+	if _, err := Init(root, Options{
+		Author:   Author{Name: "文员", Email: "c@example.com"},
+		API:      api,
+		Username: "acme",
+		Token:    "SAVED-TOKEN",
+		Prefix:   "docs",
+	}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+
+	// 模拟新进程：没有环境变量，只有磁盘上的密文
+	a, err := Open(root)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if !a.HasToken() {
+		t.Fatal("token lost across processes — push would fail")
+	}
+	if a.TokenSource() != "saved" {
+		t.Fatalf("token source = %q", a.TokenSource())
+	}
+}

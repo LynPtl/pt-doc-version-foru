@@ -239,3 +239,66 @@ func WriteHandoff(exe, workspace string) (string, error) {
 	}
 	return p, nil
 }
+
+// Remove 从各客户端配置里删掉 docvault 条目，保留其它 server 与文件本身。
+func Remove(dryRun bool) ([]Result, error) {
+	var results []Result
+	for _, t := range targets() {
+		p := t.Path()
+		if p == "" {
+			continue
+		}
+		if t.Installed == nil || !t.Installed() {
+			continue
+		}
+		if !fileExists(p) {
+			results = append(results, Result{Client: t.Name, Path: p, Note: "没有配置文件，跳过"})
+			continue
+		}
+		changed, err := removeFrom(p, dryRun)
+		if err != nil {
+			return results, fmt.Errorf("%s: %w", t.Name, err)
+		}
+		note := "已移除"
+		if !changed {
+			note = "本来就没有，跳过"
+		} else if dryRun {
+			note = "将移除（预演）"
+		}
+		results = append(results, Result{Client: t.Name, Path: p, Changed: changed, Note: note})
+	}
+	return results, nil
+}
+
+func removeFrom(path string, dryRun bool) (bool, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	cfg := map[string]any{}
+	if len(strings.TrimSpace(string(raw))) > 0 {
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return false, fmt.Errorf("现有配置不是合法 JSON，已跳过以免破坏: %w", err)
+		}
+	}
+	servers, _ := cfg["mcpServers"].(map[string]any)
+	if servers == nil {
+		return false, nil
+	}
+	if _, ok := servers["docvault"]; !ok {
+		return false, nil
+	}
+	delete(servers, "docvault")
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return false, err
+	}
+	if dryRun {
+		return true, nil
+	}
+	backup := path + ".bak-" + time.Now().Format("20060102-150405")
+	if err := os.WriteFile(backup, raw, 0o644); err != nil {
+		return false, fmt.Errorf("备份失败: %w", err)
+	}
+	return true, os.WriteFile(path, append(out, '\n'), 0o644)
+}

@@ -215,3 +215,52 @@ func TestDetectsClaudeByDirectory(t *testing.T) {
 		t.Fatalf("content = %s", raw)
 	}
 }
+
+func TestRemoveDeletesOnlyOurEntry(t *testing.T) {
+	home, _ := setupHome(t)
+	f := writePiConfig(t, home, `{"mcpServers":{"other":{"command":"x"},"docvault":{"command":"y","args":["mcp"]}}}`)
+
+	res, err := Remove(false)
+	if err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if len(res) != 1 || !res[0].Changed {
+		t.Fatalf("result = %+v", res)
+	}
+
+	raw, _ := os.ReadFile(f)
+	var cfg map[string]any
+	json.Unmarshal(raw, &cfg)
+	servers := cfg["mcpServers"].(map[string]any)
+	if _, ok := servers["docvault"]; ok {
+		t.Fatal("docvault still present")
+	}
+	if _, ok := servers["other"]; !ok {
+		t.Fatal("other server was removed too")
+	}
+}
+
+func TestRemoveIsNoOpWhenAbsent(t *testing.T) {
+	home, _ := setupHome(t)
+	writePiConfig(t, home, `{"mcpServers":{"other":{"command":"x"}}}`)
+	res, err := Remove(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res[0].Changed {
+		t.Fatalf("should be no-op: %+v", res)
+	}
+}
+
+func TestRemoveDryRunWritesNothing(t *testing.T) {
+	home, _ := setupHome(t)
+	f := writePiConfig(t, home, `{"mcpServers":{"docvault":{"command":"y"}}}`)
+	before, _ := os.ReadFile(f)
+	if _, err := Remove(true); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(f)
+	if string(before) != string(after) {
+		t.Fatal("dry-run modified config")
+	}
+}
