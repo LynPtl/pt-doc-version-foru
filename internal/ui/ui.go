@@ -4,6 +4,7 @@
 package ui
 
 import (
+	"context"
 	"crypto/rand"
 	"embed"
 	"encoding/hex"
@@ -17,6 +18,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"pt-doc-version-foru/internal/app"
 	"pt-doc-version-foru/internal/render"
@@ -116,6 +118,12 @@ func fail(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	// 账号占用超过 30 分钟就顺手刷新一次（Gitee 没有容量接口，只能遍历 tree）
+	if s.app.HasRemote() && s.app.MeasureStale(30*time.Minute) {
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		_, _ = s.app.MeasureAccount(ctx)
+		cancel()
+	}
 	st := s.app.Status()
 	_, hasOffice := render.FindSoffice()
 	writeJSON(w, 200, map[string]any{
@@ -127,6 +135,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"limitMB":    float64(st.LimitBytes) / (1 << 20),
 		"quotaMB":    float64(st.QuotaBytes) / (1 << 20),
 		"baselineMB": float64(st.Baseline) / (1 << 20),
+		"othersMB":   float64(st.OthersBytes) / (1 << 20),
+		"measured":   st.Measured,
+		"measuredAt": st.OthersAt.Unix(),
 		"shards":     st.Shards,
 		"sealed":     st.Sealed,
 		"pending":    st.Pending,

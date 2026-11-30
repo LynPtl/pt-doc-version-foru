@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -13,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"path/filepath"
 
@@ -315,11 +317,23 @@ func cmdUsage(args []string) error {
 		if err := a.SetBaseline(mb); err != nil {
 			return err
 		}
-		fmt.Printf("已登记：其它仓库占用 %d MB\n", mb)
+		fmt.Printf("已手工登记其它仓库占用：%d MB（下次自动测量会覆盖它）\n", mb)
+	}
+	if _, cached := opts["cached"]; !cached && a.HasRemote() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		st, err := a.MeasureAccount(ctx)
+		cancel()
+		if err != nil {
+			fmt.Printf("（自动测量失败：%v；显示上次结果）\n", err)
+		} else {
+			_ = st
+		}
 	}
 	printCapacity(a)
-	fmt.Println("说明：Gitee 没有查询账号容量的接口，其它仓库的占用请在 Gitee 设置里看一个数，")
-	fmt.Println("      然后用 docvault usage --set-used-mb <数字> 登记一次；我方仓库的占用是实时测量的。")
+	if a.HasRemote() {
+		fmt.Println("说明：账号占用由程序遍历账号内所有仓库自动统计（Gitee 没有容量接口）；")
+		fmt.Println("      加 --cached 可只看上次结果，不联网。")
+	}
 	return nil
 }
 
@@ -437,14 +451,21 @@ func cmdSync(args []string) error {
 
 func printCapacity(a *app.App) {
 	st := a.Status()
+	others := st.OthersBytes
+	if !st.Measured {
+		others = st.Baseline
+	}
 	fmt.Printf("容量：我方仓库 %.1f MB（配额 %.1f MB）· 当前仓 %s %.1f MB / %.1f MB\n",
-		toMB(st.UsedBytes-st.Baseline), toMB(st.QuotaBytes),
+		toMB(st.UsedBytes-others), toMB(st.QuotaBytes),
 		st.Active, toMB(st.ShardBytes), toMB(st.LimitBytes))
-	if st.Baseline > 0 {
-		fmt.Printf("      账号合计约 %.1f MB（含已登记其它仓库 %.1f MB，%.0f%%）\n",
-			toMB(st.UsedBytes), toMB(st.Baseline), percent(st.UsedBytes, st.QuotaBytes))
-	} else {
-		fmt.Println("      其它仓库未登记（用 docvault usage --set-used-mb 登记）")
+	switch {
+	case st.Measured:
+		fmt.Printf("      账号合计约 %.1f MB（其中其它仓库 %.1f MB，测量于 %s，%.0f%%）\n",
+			toMB(st.UsedBytes), toMB(st.OthersBytes), st.OthersAt.Format("01-02 15:04"), percent(st.UsedBytes, st.QuotaBytes))
+	case st.Baseline > 0:
+		fmt.Printf("      账号合计约 %.1f MB（含登记其它仓库 %.1f MB）\n", toMB(st.UsedBytes), toMB(st.Baseline))
+	default:
+		fmt.Println("      其它仓库未测量（未接远端账号）")
 	}
 	if st.Pending {
 		fmt.Println("提示：有未推送的提交，运行 docvault sync 重试")

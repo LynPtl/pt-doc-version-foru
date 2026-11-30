@@ -6,11 +6,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"pt-doc-version-foru/internal/remote"
 )
 
 type fakeAPI struct {
 	existing map[string]bool
 	created  []string
+	usage    []remote.RepoUsage
 }
 
 func (f *fakeAPI) ListRepos(context.Context) (map[string]bool, error) {
@@ -28,6 +31,10 @@ func (f *fakeAPI) CreateRepo(_ context.Context, name string, private bool) error
 
 func (f *fakeAPI) RepoURL(name string) string {
 	return "https://gitee.com/acme/" + name + ".git"
+}
+
+func (f *fakeAPI) Usage(context.Context) ([]remote.RepoUsage, error) {
+	return f.usage, nil
 }
 
 // 令牌是最高级别的秘密：它只允许存在于内存和环境变量，绝不进本地状态。

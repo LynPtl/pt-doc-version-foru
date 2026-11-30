@@ -142,6 +142,10 @@ func (f *fakeGitee) CreateRepo(_ context.Context, name string, private bool) err
 	return nil
 }
 func (f *fakeGitee) RepoURL(name string) string { return "https://gitee.com/x/" + name + ".git" }
+
+func (f *fakeGitee) Usage(context.Context) ([]remote.RepoUsage, error) {
+	return nil, nil
+}
 func (f *fakeGitee) CurrentUser(context.Context) (remote.User, error) {
 	if f.err != nil {
 		return remote.User{}, f.err

@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -294,6 +295,11 @@ func (s *Server) call(name string, args map[string]any) (string, error) {
 		return "已打开：" + url + "\n如果浏览器没弹出，把上面的地址复制到浏览器。", nil
 
 	case "storage_status":
+		if a.HasRemote() && a.MeasureStale(30*time.Minute) {
+			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			_, _ = a.MeasureAccount(ctx)
+			cancel()
+		}
 		st := a.Status()
 		state := "宽裕"
 		if st.QuotaBytes > 0 {
@@ -308,11 +314,14 @@ func (s *Server) call(name string, args map[string]any) (string, error) {
 		var b strings.Builder
 		fmt.Fprintf(&b, "我方仓库 %.1f MB / 配额 %.1f MB，共 %d 个（已封存 %d 个）\n",
 			mb(st.UsedBytes-st.Baseline), mb(st.QuotaBytes), st.Shards, st.Sealed)
-		if st.Baseline > 0 {
-			fmt.Fprintf(&b, "已登记其它仓库 %.1f MB，账号合计约 %.1f MB（%.0f%%）\n",
-				mb(st.Baseline), mb(st.UsedBytes), ratioPercent(st.UsedBytes, st.QuotaBytes))
-		} else {
-			b.WriteString("其它仓库未登记（Gitee 无容量接口；用户可运行 docvault usage --set-used-mb 登记）\n")
+		switch {
+		case st.Measured:
+			fmt.Fprintf(&b, "账号合计约 %.1f MB（其中其它仓库 %.1f MB，测量于 %s，%.0f%%）\n",
+				mb(st.UsedBytes), mb(st.OthersBytes), st.OthersAt.Format("01-02 15:04"), ratioPercent(st.UsedBytes, st.QuotaBytes))
+		case st.Baseline > 0:
+			fmt.Fprintf(&b, "账号合计约 %.1f MB（含手工登记其它仓库 %.1f MB）\n", mb(st.UsedBytes), mb(st.Baseline))
+		default:
+			b.WriteString("其它仓库未测量（未接远端账号）\n")
 		}
 		fmt.Fprintf(&b, "当前写入仓 %s：%.1f MB / %.1f MB（写满自动封存并开下一个）\n",
 			st.Active, mb(st.ShardBytes), mb(st.LimitBytes))

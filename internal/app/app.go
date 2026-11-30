@@ -72,6 +72,7 @@ type RepoAPI interface {
 	ListRepos(ctx context.Context) (map[string]bool, error)
 	CreateRepo(ctx context.Context, name string, private bool) error
 	RepoURL(name string) string
+	Usage(ctx context.Context) ([]remote.RepoUsage, error)
 }
 
 // Shard 是一个物理分片仓的元数据。
@@ -88,6 +89,8 @@ type state struct {
 	LimitBytes    int64   `json:"limit_bytes"`
 	QuotaBytes    int64   `json:"quota_bytes,omitempty"`
 	BaselineBytes int64   `json:"baseline_bytes,omitempty"`
+	OthersBytes   int64   `json:"others_bytes,omitempty"`       // 账号内其它仓库的实测占用
+	OthersAt      int64   `json:"others_measured_at,omitempty"` // Unix 秒
 	Prefix        string  `json:"prefix,omitempty"`
 	Active        string  `json:"active"`
 	Shards        []Shard `json:"shards"`
@@ -164,6 +167,10 @@ func Init(root string, o Options) (*App, error) {
 		if err := a.claimRemoteShard(first); err != nil {
 			return nil, err
 		}
+		// 顺手测量一次账号占用：Gitee 没有容量字段，只能自己算。
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		_, _ = a.MeasureAccount(ctx)
+		cancel()
 	}
 
 	if _, err := a.ensureRepo(first); err != nil {
@@ -261,28 +268,34 @@ func (a *App) Files() int { return a.idx.Len() }
 
 // Status 是容量看门狗需要的数字。
 type Status struct {
-	Active     string
-	ShardBytes int64 // 当前分片仓占用
-	UsedBytes  int64 // 全账号占用 = 基线 + 所有分片仓
-	LimitBytes int64 // 单仓封存阈值
-	QuotaBytes int64 // 账号总容量
-	Baseline   int64
-	Shards     int
-	Sealed     int
-	Pending    bool
+	Active      string
+	ShardBytes  int64 // 当前分片仓占用
+	UsedBytes   int64 // 全账号占用 = 我方仓库 + 其它仓库（实测或登记）
+	LimitBytes  int64 // 单仓封存阈值
+	QuotaBytes  int64 // 账号总容量
+	Baseline    int64 // 手工登记的其它仓库占用
+	OthersBytes int64 // 自动实测的其它仓库占用
+	OthersAt    time.Time
+	Measured    bool // 是否已有自动测量结果
+	Shards      int
+	Sealed      int
+	Pending     bool
 }
 
 // Status 返回当前容量状况。
 func (a *App) Status() Status {
 	s := Status{
-		Active:     a.st.Active,
-		LimitBytes: a.st.LimitBytes,
-		QuotaBytes: a.st.QuotaBytes,
-		Shards:     len(a.st.Shards),
-		Pending:    a.st.Pending,
-		UsedBytes:  a.st.BaselineBytes,
-		Baseline:   a.st.BaselineBytes,
+		Active:      a.st.Active,
+		LimitBytes:  a.st.LimitBytes,
+		QuotaBytes:  a.st.QuotaBytes,
+		OthersAt:    time.Unix(a.st.OthersAt, 0),
+		Measured:    a.st.OthersAt > 0,
+		Shards:      len(a.st.Shards),
+		Pending:     a.st.Pending,
+		Baseline:    a.st.BaselineBytes,
+		OthersBytes: a.st.OthersBytes,
 	}
+	var ours int64
 	for _, sh := range a.st.Shards {
 		r := a.repos[sh.Name]
 		if r == nil {
@@ -292,6 +305,7 @@ func (a *App) Status() Status {
 		if err != nil {
 			continue
 		}
+		ours += b
 		s.UsedBytes += b
 		if sh.Name == a.st.Active {
 			s.ShardBytes = b
@@ -300,6 +314,12 @@ func (a *App) Status() Status {
 			s.Sealed++
 		}
 	}
+	// 其它仓库：优先用自动实测，其次用手工登记
+	others := a.st.OthersBytes
+	if a.st.OthersAt == 0 {
+		others = a.st.BaselineBytes
+	}
+	s.UsedBytes += others
 	return s
 }
 
