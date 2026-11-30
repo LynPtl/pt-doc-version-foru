@@ -13,8 +13,15 @@ import (
 )
 
 // 未配置时也要能连上，并且只暴露引导工具。
+// newSetup 在干净环境里启动引导模式：绝不能因为开发机的环境变量去连真实账号。
+func newSetup(t *testing.T) *Server {
+	t.Helper()
+	t.Setenv("DOCVAULT_TOKEN", "")
+	return NewLazy(t.TempDir())
+}
+
 func TestUnconfiguredServerExposesSetupTools(t *testing.T) {
-	s := NewLazy(root)
+	s := newSetup(t)
 	res := run(t, s,
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
@@ -29,7 +36,7 @@ func TestUnconfiguredServerExposesSetupTools(t *testing.T) {
 }
 
 func TestGetStartedExplainsNextQuestions(t *testing.T) {
-	s := NewLazy(t.TempDir())
+	s := newSetup(t)
 	res := run(t, s, call("get_started", map[string]any{}))
 	text := res[0].Result.Content[0].Text
 	for _, want := range []string{"还没配置", "文件夹", "名字", "Gitee"} {
@@ -40,7 +47,7 @@ func TestGetStartedExplainsNextQuestions(t *testing.T) {
 }
 
 func TestConfigureRequiresNameAndEmail(t *testing.T) {
-	s := NewLazy(t.TempDir())
+	s := newSetup(t)
 	res := run(t, s, call("configure", map[string]any{"workspace": filepath.Join(t.TempDir(), "docs")}))
 	if !res[0].Result.IsError {
 		t.Fatal("configure without name/email must fail")
@@ -53,7 +60,7 @@ func TestConfigureRequiresNameAndEmail(t *testing.T) {
 func TestConfigureUnlocksFullTools(t *testing.T) {
 	root := t.TempDir()
 	ws := filepath.Join(root, "我的文档")
-	s := NewLazy(root)
+	s := newSetup(t)
 
 	res := run(t, s, call("configure", map[string]any{
 		"workspace": ws,
@@ -86,7 +93,7 @@ func TestConfigureUnlocksFullTools(t *testing.T) {
 func TestConfigureTwiceIsIdempotent(t *testing.T) {
 	root := t.TempDir()
 	ws := filepath.Join(root, "docs")
-	s := NewLazy(root)
+	s := newSetup(t)
 	args := map[string]any{"workspace": ws, "name": "王小明", "email": "a@b.c"}
 	run(t, s, call("configure", args))
 	res := run(t, s, call("configure", args))
@@ -100,7 +107,7 @@ func TestConfigureTwiceIsIdempotent(t *testing.T) {
 
 func TestConfigureRejectsMissingTokenForGitee(t *testing.T) {
 	os.Unsetenv("DOCVAULT_TOKEN")
-	s := NewLazy(t.TempDir())
+	s := newSetup(t)
 	res := run(t, s, call("configure", map[string]any{
 		"workspace":  filepath.Join(t.TempDir(), "docs"),
 		"name":       "王小明",
@@ -113,10 +120,84 @@ func TestConfigureRejectsMissingTokenForGitee(t *testing.T) {
 }
 
 func TestBusinessToolsBlockedBeforeConfigure(t *testing.T) {
-	s := NewLazy(t.TempDir())
+	s := newSetup(t)
 	res := run(t, s, call("checkin", map[string]any{"paths": []string{"a.txt"}}))
 	if !res[0].Result.IsError || !strings.Contains(res[0].Result.Content[0].Text, "还没完成初始化") {
 		t.Fatalf("expected setup hint, got %s", res[0].Result.Content[0].Text)
 	}
 	_ = app.MainLine
+}
+
+type fakeGitee struct {
+	user    remote.User
+	created []string
+	err     error
+}
+
+func (f *fakeGitee) ListRepos(context.Context) (map[string]bool, error) {
+	return map[string]bool{}, nil
+}
+func (f *fakeGitee) CreateRepo(_ context.Context, name string, private bool) error {
+	f.created = append(f.created, name)
+	return nil
+}
+func (f *fakeGitee) RepoURL(name string) string { return "https://gitee.com/x/" + name + ".git" }
+func (f *fakeGitee) CurrentUser(context.Context) (remote.User, error) {
+	if f.err != nil {
+		return remote.User{}, f.err
+	}
+	return f.user, nil
+}
+
+// 给了令牌就不该再问名字邮箱：直接采用账号身份。
+func TestConfigureUsesGiteeIdentity(t *testing.T) {
+	api := &fakeGitee{user: remote.User{Login: "acme", Name: "王小明", Email: "wxm@example.com"}}
+	s := newSetup(t)
+	s.newAPI = func(u, tok string) giteeAPI { return api }
+
+	res := run(t, s, call("configure", map[string]any{
+		"workspace": filepath.Join(t.TempDir(), "我的文档"),
+		"token":     "T",
+	}))
+	if res[0].Result.IsError {
+		t.Fatalf("configure with token failed: %s", res[0].Result.Content[0].Text)
+	}
+	text := res[0].Result.Content[0].Text
+	if !strings.Contains(text, "提交者：王小明 <wxm@example.com>") {
+		t.Fatalf("identity not taken from account: %s", text)
+	}
+	if !strings.Contains(text, "Gitee / acme") {
+		t.Fatalf("login not resolved from token: %s", text)
+	}
+}
+
+func TestConfigureFallsBackToLoginWhenNameMissing(t *testing.T) {
+	api := &fakeGitee{user: remote.User{Login: "acme"}}
+	s := newSetup(t)
+	s.newAPI = func(u, tok string) giteeAPI { return api }
+
+	res := run(t, s, call("configure", map[string]any{
+		"workspace": filepath.Join(t.TempDir(), "docs"),
+		"token":     "T",
+	}))
+	if res[0].Result.IsError {
+		t.Fatalf("configure failed: %s", res[0].Result.Content[0].Text)
+	}
+	if !strings.Contains(res[0].Result.Content[0].Text, "acme <acme@users.noreply.gitee.com>") {
+		t.Fatalf("fallback identity wrong: %s", res[0].Result.Content[0].Text)
+	}
+}
+
+func TestConfigureRejectsBadToken(t *testing.T) {
+	api := &fakeGitee{err: errors.New("401")}
+	s := newSetup(t)
+	s.newAPI = func(u, tok string) giteeAPI { return api }
+
+	res := run(t, s, call("configure", map[string]any{
+		"workspace": filepath.Join(t.TempDir(), "docs"),
+		"token":     "bad",
+	}))
+	if !res[0].Result.IsError || !strings.Contains(res[0].Result.Content[0].Text, "令牌") {
+		t.Fatalf("expected token error, got %s", res[0].Result.Content[0].Text)
+	}
 }

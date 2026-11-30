@@ -50,18 +50,19 @@ type Server struct {
 	root     string
 	app      *app.App
 	openErr  error
+	newAPI   func(user, token string) giteeAPI
 	mu       sync.Mutex
 	confirms map[string]pending
 }
 
 // New 构造服务（已配置好工作目录）。
 func New(a *app.App) *Server {
-	return &Server{root: a.Root(), app: a, confirms: map[string]pending{}}
+	return &Server{root: a.Root(), app: a, confirms: map[string]pending{}, newAPI: defaultAPI}
 }
 
 // NewLazy 构造服务：工作目录还没配置也能启动，先提供引导配置的几个工具。
 func NewLazy(root string) *Server {
-	s := &Server{root: root, confirms: map[string]pending{}}
+	s := &Server{root: root, confirms: map[string]pending{}, newAPI: defaultAPI}
 	if a, err := app.Open(root); err == nil {
 		s.app = a
 	} else {
