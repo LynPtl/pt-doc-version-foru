@@ -35,7 +35,8 @@ func setupTools() []map[string]any {
 			"name": "configure",
 			"description": "按用户回答完成配置：选工作目录、决定要不要接 Gitee；" +
 				"接了 Gitee 会把账号名和邮箱作为提交者，不再重复问用户。" +
-				"令牌优先让用户放进环境变量 DOCVAULT_TOKEN；用户坚持贴给你时再作为参数传入，程序不会把它写进磁盘。",
+				"令牌优先让用户放进环境变量 DOCVAULT_TOKEN；用户坚持贴给你时再作为参数传入，" +
+				"程序会用 Windows DPAPI 加密保存在工作区 .docvault\\cred（绑定当前 Windows 用户），state.json 与日志里没有明文。",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -180,7 +181,8 @@ func (s *Server) handleConfigure(args map[string]any) (string, error) {
 	fmt.Fprintf(&b, "提交者：%s <%s>\n", userName, email)
 	if giteeUser != "" {
 		fmt.Fprintf(&b, "远端：Gitee / %s，已在账号下建好私有仓库 %s-001\n", giteeUser, prefix)
-		b.WriteString("令牌只存在程序内存里，没有写进任何文件。\n")
+		b.WriteString("令牌：已用 Windows DPAPI 加密保存在 .docvault\\cred（绑定当前 Windows 用户；换用户或换机器解不开，需重新配置）。\n")
+		b.WriteString("state.json 和日志里没有明文令牌。\n")
 	} else {
 		b.WriteString("远端：仅本机（之后想接 Gitee 可以重新配置）\n")
 	}

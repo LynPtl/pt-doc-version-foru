@@ -106,7 +106,7 @@ docvault restore 合同.docx 1a2b3c4
 ## 接 Gitee（SaaS 交付形态）
 
 ```bash
-export DOCVAULT_TOKEN=你的私人令牌          # 只放环境变量，不落盘
+export DOCVAULT_TOKEN=你的私人令牌          # 临时用环境变量，不写入加密存储
 docvault init --name "王小明" --email "wxm@example.com" \
   --gitee-user 你的账号 --prefix docs --used-mb 0
 ```
@@ -114,7 +114,8 @@ docvault init --name "王小明" --email "wxm@example.com" \
 - 自动创建私有仓库 `docs-001`；切仓时自动创建 `docs-002`…
 - 账号里已有同名仓库会**直接拒绝**，不会覆盖别人的仓（用 `--prefix` 换个前缀）
 - `--used-mb` 登记账号原有占用：Gitee 的 5 GB 是账号级的，API 查不到已用量
-- 令牌只存在于内存和环境变量，`state.json` 里没有它
+- 令牌用 Windows DPAPI 加密保存在 `.docvault\cred`，绑定当前 Windows 用户；`state.json` 与日志里没有明文
+- 换用户或换机器时解不开，程序当作没有凭据，会让你重新配置
 
 ## 接 agent（MCP）
 

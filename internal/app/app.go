@@ -57,7 +57,7 @@ type Options struct {
 	Remote        string // 本地裸仓库基地址（离线模拟）；与 API 二选一
 	API           RepoAPI
 	Username      string // 托管平台账号名，仅用于展示与 URL
-	Token         string // 私人令牌，只存在于内存，绝不落盘
+	Token         string // 私人令牌；Init 时用 DPAPI 加密写入 .docvault/cred
 	LimitBytes    int64
 	BaselineBytes int64  // 账号在接入前已被占用的容量
 	Prefix        string // 分片仓前缀，默认 docs
