@@ -296,15 +296,20 @@ func (s *Server) call(name string, args map[string]any) (string, error) {
 	case "storage_status":
 		st := a.Status()
 		state := "宽裕"
-		if st.LimitBytes > 0 {
-			ratio := float64(st.UsedBytes) / float64(st.LimitBytes)
-			if ratio > 0.9 {
-				state = "快满了，建议导出归档"
+		if st.QuotaBytes > 0 {
+			ratio := float64(st.UsedBytes) / float64(st.QuotaBytes)
+			switch {
+			case ratio >= 0.95:
+				state = "已满，必须导出归档并另开新号"
+			case ratio >= 0.90:
+				state = "快满了，建议准备归档"
 			}
 		}
 		var b strings.Builder
-		fmt.Fprintf(&b, "当前仓库 %s：%.1f MB / %.1f MB\n", st.Active, mb(st.ShardBytes), mb(st.LimitBytes))
-		fmt.Fprintf(&b, "全账号已用 %.1f MB，共 %d 个仓库（已封存 %d 个）\n", mb(st.UsedBytes), st.Shards, st.Sealed)
+		fmt.Fprintf(&b, "账号已用 %.1f MB / %.1f MB（%.0f%%），共 %d 个仓库（已封存 %d 个）\n",
+			mb(st.UsedBytes), mb(st.QuotaBytes), ratioPercent(st.UsedBytes, st.QuotaBytes), st.Shards, st.Sealed)
+		fmt.Fprintf(&b, "当前写入仓 %s：%.1f MB / %.1f MB（写满自动封存并开下一个）\n",
+			st.Active, mb(st.ShardBytes), mb(st.LimitBytes))
 		fmt.Fprintf(&b, "状态：%s\n", state)
 		if st.Pending {
 			b.WriteString("有未推送的提交，稍后会自动重试。\n")
@@ -375,6 +380,13 @@ func short(h string) string {
 }
 
 func mb(b int64) float64 { return float64(b) / (1 << 20) }
+
+func ratioPercent(used, total int64) float64 {
+	if total <= 0 {
+		return 0
+	}
+	return float64(used) * 100 / float64(total)
+}
 
 func filterSince(vs []store.Version, since string) []store.Version {
 	if since == "" {

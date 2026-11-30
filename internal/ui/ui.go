@@ -125,6 +125,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"shardMB": float64(st.ShardBytes) / (1 << 20),
 		"usedMB":  float64(st.UsedBytes) / (1 << 20),
 		"limitMB": float64(st.LimitBytes) / (1 << 20),
+		"quotaMB": float64(st.QuotaBytes) / (1 << 20),
 		"shards":  st.Shards,
 		"sealed":  st.Sealed,
 		"pending": st.Pending,

@@ -45,6 +45,8 @@ const (
 
 	// DefaultLimitBytes 是单仓封存阈值：500MB 上限 − 50MB 单文件上限。
 	DefaultLimitBytes int64 = (500 - 50) << 20
+	// DefaultQuotaBytes 是账号总容量（Gitee 免费社区版 5 GB）。
+	DefaultQuotaBytes int64 = 5120 << 20
 	// DefaultRepo 是第一个分片仓的名字。
 	DefaultRepo = "docs-001"
 	// DefaultPrefix 是分片仓的默认前缀。
@@ -59,6 +61,7 @@ type Options struct {
 	Username      string // 托管平台账号名，仅用于展示与 URL
 	Token         string // 私人令牌；Init 时用 DPAPI 加密写入 .docvault/cred
 	LimitBytes    int64
+	QuotaBytes    int64  // 账号总容量；0 表示用默认 5 GB
 	BaselineBytes int64  // 账号在接入前已被占用的容量
 	Prefix        string // 分片仓前缀，默认 docs
 	Notes         note.Generator
@@ -83,6 +86,7 @@ type state struct {
 	Username      string  `json:"username,omitempty"`
 	Remote        string  `json:"remote,omitempty"`
 	LimitBytes    int64   `json:"limit_bytes"`
+	QuotaBytes    int64   `json:"quota_bytes,omitempty"`
 	BaselineBytes int64   `json:"baseline_bytes,omitempty"`
 	Prefix        string  `json:"prefix,omitempty"`
 	Active        string  `json:"active"`
@@ -111,6 +115,9 @@ func Init(root string, o Options) (*App, error) {
 	if o.LimitBytes <= 0 {
 		o.LimitBytes = DefaultLimitBytes
 	}
+	if o.QuotaBytes <= 0 {
+		o.QuotaBytes = DefaultQuotaBytes
+	}
 	if err := os.MkdirAll(filepath.Join(abs, stateDir, reposDir), 0o755); err != nil {
 		return nil, err
 	}
@@ -125,6 +132,7 @@ func Init(root string, o Options) (*App, error) {
 		Author:        o.Author,
 		Remote:        o.Remote,
 		LimitBytes:    o.LimitBytes,
+		QuotaBytes:    o.QuotaBytes,
 		BaselineBytes: o.BaselineBytes,
 		Prefix:        prefix,
 		Active:        first,
@@ -254,9 +262,10 @@ func (a *App) Files() int { return a.idx.Len() }
 // Status 是容量看门狗需要的数字。
 type Status struct {
 	Active     string
-	ShardBytes int64
-	UsedBytes  int64
-	LimitBytes int64
+	ShardBytes int64 // 当前分片仓占用
+	UsedBytes  int64 // 全账号占用 = 基线 + 所有分片仓
+	LimitBytes int64 // 单仓封存阈值
+	QuotaBytes int64 // 账号总容量
 	Baseline   int64
 	Shards     int
 	Sealed     int
@@ -268,6 +277,7 @@ func (a *App) Status() Status {
 	s := Status{
 		Active:     a.st.Active,
 		LimitBytes: a.st.LimitBytes,
+		QuotaBytes: a.st.QuotaBytes,
 		Shards:     len(a.st.Shards),
 		Pending:    a.st.Pending,
 		UsedBytes:  a.st.BaselineBytes,
@@ -845,7 +855,7 @@ func recoverState(root string, limit int64) (state, error) {
 	}
 	sort.Strings(names)
 
-	st := state{LimitBytes: limit}
+	st := state{LimitBytes: limit, QuotaBytes: DefaultQuotaBytes}
 	if i := strings.LastIndex(names[0], "-"); i > 0 {
 		st.Prefix = names[0][:i]
 	}
@@ -882,6 +892,9 @@ func loadState(root string) (state, error) {
 	}
 	if st.LimitBytes <= 0 {
 		st.LimitBytes = DefaultLimitBytes
+	}
+	if st.QuotaBytes <= 0 {
+		st.QuotaBytes = DefaultQuotaBytes
 	}
 	return st, nil
 }

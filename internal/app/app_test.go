@@ -44,6 +44,23 @@ func blob(n int) string {
 	return string(b)
 }
 
+func TestStatusReportsAccountQuotaAndShardLimit(t *testing.T) {
+	a, _ := newApp(t, Options{})
+	st := a.Status()
+	if st.QuotaBytes != DefaultQuotaBytes {
+		t.Fatalf("default quota = %d, want %d", st.QuotaBytes, DefaultQuotaBytes)
+	}
+	if st.LimitBytes != DefaultLimitBytes {
+		t.Fatalf("default shard limit = %d", st.LimitBytes)
+	}
+
+	b, _ := newApp(t, Options{QuotaBytes: 10 << 30, LimitBytes: 200 << 20})
+	st2 := b.Status()
+	if st2.QuotaBytes != 10<<30 || st2.LimitBytes != 200<<20 {
+		t.Fatalf("custom quota/limit ignored: %+v", st2)
+	}
+}
+
 func TestCheckinPersistsDocIDAcrossReopen(t *testing.T) {
 	a, root := newApp(t, Options{})
 	put(t, root, "合同/a.docx", "v1")

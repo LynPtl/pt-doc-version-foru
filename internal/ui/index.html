@@ -140,9 +140,9 @@ function toast(msg, isErr) {
 
 async function loadStatus() {
   const s = await api("/api/status");
-  const used = s.usedMB >= 1024 ? (s.usedMB / 1024).toFixed(2) + " GB" : s.usedMB.toFixed(1) + " MB";
-  const limit = s.limitMB >= 1024 ? (s.limitMB / 1024).toFixed(0) + " GB" : s.limitMB.toFixed(0) + " MB";
-  document.getElementById("usage").textContent = `已用 ${used} / ${limit}`;
+  const fmt = (mb) => mb >= 1024 ? (mb / 1024).toFixed(2).replace(/\.00$/, "") + " GB" : mb.toFixed(1) + " MB";
+  document.getElementById("usage").textContent =
+    `账号已用 ${fmt(s.usedMB)} / ${fmt(s.quotaMB)} · 当前仓 ${fmt(s.shardMB)} / ${fmt(s.limitMB)}`;
   capPDF = !!s.pdf;
   return s;
 }

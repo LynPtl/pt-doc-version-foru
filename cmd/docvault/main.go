@@ -129,6 +129,7 @@ func cmdInit(args []string) error {
 	prefix := fs.String("prefix", app.DefaultPrefix, "分片仓前缀")
 	usedMB := fs.Int64("used-mb", 0, "账号接入前已被占用的容量（MB）")
 	limitMB := fs.Int64("limit-mb", 450, "单仓封存阈值（MB）")
+	quotaGB := fs.Int64("quota-gb", 5, "账号总容量（GB）")
 	fs.Parse(args)
 
 	if *name == "" || *email == "" {
@@ -160,11 +161,12 @@ func cmdInit(args []string) error {
 		Prefix:        *prefix,
 		BaselineBytes: *usedMB << 20,
 		LimitBytes:    *limitMB << 20,
+		QuotaBytes:    *quotaGB << 30,
 	})
 	if err != nil {
 		return err
 	}
-	fmt.Printf("已初始化：%s\n当前仓库：%s（封存阈值 %d MB）\n", a.Root(), a.Active(), *limitMB)
+	fmt.Printf("已初始化：%s\n当前仓库：%s（封存阈值 %d MB，账号容量 %d GB）\n", a.Root(), a.Active(), *limitMB, *quotaGB)
 	switch {
 	case *giteeUser != "":
 		fmt.Printf("远端：Gitee / %s，分片仓自动创建为私有仓库 %s-001…\n", *giteeUser, *prefix)
@@ -410,14 +412,22 @@ func cmdSync(args []string) error {
 
 func printCapacity(a *app.App) {
 	st := a.Status()
-	fmt.Printf("容量：当前仓 %s %.1f MB / %.1f MB，全账号 %.1f MB\n",
-		st.Active, toMB(st.ShardBytes), toMB(st.LimitBytes), toMB(st.UsedBytes))
+	fmt.Printf("容量：账号 %.1f MB / %.1f MB（%.0f%%）· 当前仓 %s %.1f MB / %.1f MB\n",
+		toMB(st.UsedBytes), toMB(st.QuotaBytes), percent(st.UsedBytes, st.QuotaBytes),
+		st.Active, toMB(st.ShardBytes), toMB(st.LimitBytes))
 	if st.Pending {
 		fmt.Println("提示：有未推送的提交，运行 docvault sync 重试")
 	}
 }
 
 func toMB(b int64) float64 { return float64(b) / (1 << 20) }
+
+func percent(used, total int64) float64 {
+	if total <= 0 {
+		return 0
+	}
+	return float64(used) * 100 / float64(total)
+}
 
 // short 取版本号前 7 位，便于口头传达。
 func short(hash string) string {
@@ -584,7 +594,10 @@ func cmdDoctor(args []string) error {
 	st := a.Status()
 	fmt.Printf("工作目录：%s\n", a.Root())
 	fmt.Printf("仓库：%d 个（已封存 %d），当前写入 %s\n", st.Shards, st.Sealed, st.Active)
-	fmt.Printf("容量：当前仓 %.1f MB / %.1f MB，全账号 %.1f MB\n", float64(st.ShardBytes)/(1<<20), float64(st.LimitBytes)/(1<<20), float64(st.UsedBytes)/(1<<20))
+	fmt.Printf("容量：账号 %.1f MB / %.1f MB（%.0f%%），当前仓 %.1f MB / %.1f MB\n",
+		float64(st.UsedBytes)/(1<<20), float64(st.QuotaBytes)/(1<<20),
+		percent(st.UsedBytes, st.QuotaBytes),
+		float64(st.ShardBytes)/(1<<20), float64(st.LimitBytes)/(1<<20))
 	switch a.TokenSource() {
 	case "env":
 		fmt.Println("令牌：来自环境变量 DOCVAULT_TOKEN")
