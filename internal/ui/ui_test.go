@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"mime/multipart"
@@ -229,5 +230,46 @@ func TestPreviewAndDownloadAndDiff(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(root, "a.txt"))
 	if string(b) != "金额为38万元" {
 		t.Fatalf("worktree changed: %q", b)
+	}
+}
+
+func TestRenderReturnsStyledHTML(t *testing.T) {
+	s, root := newUI(t)
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, _ := zw.Create("word/document.xml")
+	w.Write([]byte(`<w:document xmlns:w="w"><w:body>
+		<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>合同标题</w:t></w:r></w:p>
+		<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>金额</w:t></w:r><w:r><w:t>：38 万元</w:t></w:r></w:p>
+	</w:body></w:document>`))
+	zw.Close()
+	os.WriteFile(filepath.Join(root, "a.docx"), buf.Bytes(), 0o644)
+
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/checkin?k="+s.Key(), strings.NewReader(`{"paths":["a.docx"]}`)))
+	if rec.Code != 200 {
+		t.Fatalf("checkin: %s", rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/versions?k="+s.Key()+"&path=a.docx", nil))
+	var vs struct {
+		Versions []struct {
+			Hash string `json:"hash"`
+		} `json:"versions"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &vs)
+
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/render?k="+s.Key()+"&path=a.docx&version="+vs.Versions[0].Hash, nil))
+	body := rec.Body.String()
+	if rec.Code != 200 {
+		t.Fatalf("render: %d %s", rec.Code, body)
+	}
+	if !strings.Contains(body, "<h1>合同标题</h1>") || !strings.Contains(body, "font-weight:600") {
+		t.Fatalf("formatting lost: %s", body)
+	}
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") {
+		t.Fatalf("missing CSP: %q", csp)
 	}
 }

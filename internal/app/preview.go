@@ -148,3 +148,16 @@ func (a *App) DiffVersions(path, va, vb string) ([]diff.Change, error) {
 func isOutside(rel string) bool {
 	return rel == ".." || len(rel) > 3 && rel[:3] == ".."+string(filepath.Separator)
 }
+
+// RenderVersion 把某个历史版本渲染成 HTML 片段（保留标题、加粗、表格、图片等）。
+func (a *App) RenderVersion(path, version string) (string, error) {
+	content, err := a.VersionBytes(path, version)
+	if err != nil {
+		return "", err
+	}
+	rp, err := a.relAll([]string{path})
+	if err != nil {
+		return "", err
+	}
+	return render.Render(rp[0], content)
+}
