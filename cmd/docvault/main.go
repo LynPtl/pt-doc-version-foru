@@ -33,6 +33,14 @@ func main() {
 		err = cmdLog(os.Args[2:])
 	case "restore":
 		err = cmdRestore(os.Args[2:])
+	case "lines":
+		err = cmdLines(os.Args[2:])
+	case "import":
+		err = cmdImport(os.Args[2:])
+	case "compare":
+		err = cmdCompare(os.Args[2:])
+	case "merge":
+		err = cmdMerge(os.Args[2:])
 	case "status":
 		err = cmdStatus(os.Args[2:])
 	case "sync":
@@ -56,6 +64,10 @@ func usage() {
   docvault prepare <文件...>
   docvault log     <文件>
   docvault restore <文件> <版本号>
+  docvault lines
+  docvault import  <文件> <外部稿路径> [--base 版本号]
+  docvault compare <文件> [--a main] [--b 线名]
+  docvault merge   <文件> <线名> <最终稿路径> [--note "说明"]
   docvault status
   docvault sync
 
@@ -219,8 +231,13 @@ func cmdLog(args []string) error {
 	fmt.Fprintln(w, "时间\t版本\t说明\t仓库")
 	for _, v := range vs {
 		note := v.Note
-		if v.CarriedFrom != "" {
+		switch v.Source {
+		case "carry":
 			note += "（承接）"
+		case "merge":
+			note += "（汇合）"
+		case "import":
+			note += "（外部稿）"
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", v.Time.Format("2006-01-02 15:04"), short(v.Hash), note, v.Repo)
 	}
@@ -287,4 +304,125 @@ func short(hash string) string {
 		return hash[:7]
 	}
 	return hash
+}
+
+// splitArgs 允许选项出现在位置参数之后（flag 包默认不支持）。
+func splitArgs(args []string) (pos []string, opts map[string]string) {
+	opts = map[string]string{}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if len(a) > 2 && a[:2] == "--" {
+			key := a[2:]
+			if k, v, ok := cut(key, "="); ok {
+				opts[k] = v
+				continue
+			}
+			if i+1 < len(args) {
+				opts[key] = args[i+1]
+				i++
+				continue
+			}
+			opts[key] = ""
+			continue
+		}
+		pos = append(pos, a)
+	}
+	return pos, opts
+}
+
+func cut(s, sep string) (before, after string, found bool) {
+	for i := 0; i+len(sep) <= len(s); i++ {
+		if s[i:i+len(sep)] == sep {
+			return s[:i], s[i+len(sep):], true
+		}
+	}
+	return s, "", false
+}
+
+func cmdLines(args []string) error {
+	a, err := app.Open(root())
+	if err != nil {
+		return err
+	}
+	lines, err := a.ListLines()
+	if err != nil {
+		return err
+	}
+	if len(lines) == 0 {
+		fmt.Println("没有并行稿")
+		return nil
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "版本线\t更新时间\t状态")
+	for _, l := range lines {
+		state := "待合并"
+		if l.Merged {
+			state = "已合并"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\n", l.Name, l.Updated.Format("2006-01-02 15:04"), state)
+	}
+	return w.Flush()
+}
+
+func cmdImport(args []string) error {
+	fs := flag.NewFlagSet("import", flag.ExitOnError)
+	base := fs.String("base", "", "以哪个版本为基底（默认主线最新）")
+	fs.Parse(args)
+	if fs.NArg() != 2 {
+		return errors.New("用法：docvault import <文件> <外部稿路径>")
+	}
+	a, err := app.Open(root())
+	if err != nil {
+		return err
+	}
+	v, err := a.ImportParallel(fs.Arg(0), fs.Arg(1), *base)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("已导入为版本线：%s（%s）\n", v.Repo, short(v.Hash))
+	fmt.Println("下一步：docvault compare <文件> --b <线名>，或直接在 Word 里合好后 docvault merge")
+	return nil
+}
+
+func cmdCompare(args []string) error {
+	pos, opts := splitArgs(args)
+	la := opts["a"]
+	if la == "" {
+		la = "main"
+	}
+	lb := opts["b"]
+	if len(pos) != 1 || lb == "" {
+		return errors.New("用法：docvault compare <文件> --b <线名>")
+	}
+	a, err := app.Open(root())
+	if err != nil {
+		return err
+	}
+	got, err := a.Compare(pos[0], la, lb)
+	if err != nil {
+		return err
+	}
+	label := map[string]string{"only_a": "只有 A 改", "only_b": "只有 B 改", "both": "两边都改"}
+	for _, c := range got {
+		fmt.Printf("[%s] %s\n", label[c.Kind], c.Text)
+	}
+	fmt.Println("合并这一步由你来做：改好最终稿后执行 docvault merge")
+	return nil
+}
+
+func cmdMerge(args []string) error {
+	pos, opts := splitArgs(args)
+	if len(pos) != 3 {
+		return errors.New("用法：docvault merge <文件> <线名> <最终稿路径> [--note 说明]")
+	}
+	a, err := app.Open(root())
+	if err != nil {
+		return err
+	}
+	v, err := a.MergeLine(pos[0], pos[1], pos[2], opts["note"])
+	if err != nil {
+		return err
+	}
+	fmt.Printf("已汇合：%s → 第 %s 版（历史保留分叉）\n", v.Docs[0].Path, short(v.Hash))
+	return nil
 }
