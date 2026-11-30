@@ -34,11 +34,14 @@ if ($DryRun) { $cliArgs += "--dry-run" }
 & $exe @cliArgs
 
 Write-Host ""
-& $exe office --check *> $null
+# 用 cmd 跑检查：PowerShell 会把原生 stderr 当成错误记录，配合 Stop 会中断安装。
+# 引擎「装了但用不了」时同样返回非零，所以这里也提示可以重装一次。
+cmd /c "`"$exe`" office --check >nul 2>nul"
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "  提示：装 LibreOffice 后，历史版本的预览会接近原稿（分页、页眉页脚、图表）。"
+    Write-Host "  提示：预览引擎不可用（没装，或装了但转换不了）。修好后历史预览会更接近原稿"
+    Write-Host "        （分页、页眉页脚、图表）。现在不装也不影响存档，只是预览用内置排版。"
     if (-not $DryRun) {
-        $office = Read-Host "  现在装吗？（约 350MB，可跳过）(y/N)"
+        $office = Read-Host "  现在装 / 重装吗？（约 350MB，可跳过）(y/N)"
         if ($office -match '^(y|Y|是|yes|Yes)$') {
             & $exe office --install
         }
