@@ -59,6 +59,8 @@ func main() {
 		err = cmdConfig(os.Args[2:])
 	case "ui":
 		err = cmdUI(os.Args[2:])
+	case "archive":
+		err = cmdArchive(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -86,6 +88,7 @@ func usage() {
   docvault sync
   docvault mcp          （给 agent 调用的 stdio 服务）
   docvault ui [--port 8787] [--open]   （本机页面：文件、时间线、回滚）
+  docvault archive <导出目录>          （导出全部历史，自包含）
   docvault config       （打印 MCP 客户端配置片段）
 
 工作目录默认取环境变量 DOCVAULT_ROOT，未设置则用当前目录。
@@ -298,6 +301,26 @@ func cmdMCP(args []string) error {
 		return err
 	}
 	return mcp.Serve(a, os.Stdin, os.Stdout)
+}
+
+func cmdArchive(args []string) error {
+	pos, _ := splitArgs(args)
+	if len(pos) != 1 {
+		return errors.New("用法：docvault archive <导出目录>（不能放在「我的文档」里面）")
+	}
+	a, err := app.Open(root())
+	if err != nil {
+		return err
+	}
+	res, err := a.ExportArchive(pos[0])
+	if err != nil {
+		return err
+	}
+	fmt.Printf("已导出到 %s\n", res.Path)
+	fmt.Printf("仓库 %d 个：%s\n", len(res.Shards), strings.Join(res.Shards, "、"))
+	fmt.Printf("文件 %d 个，共 %.1f MB\n", res.Docs, float64(res.SizeBytes)/(1<<20))
+	fmt.Println("这个目录是自包含的：每个 shards/<仓名> 都是一个完整 git 仓库，可用 git 直接读取。")
+	return nil
 }
 
 func cmdUI(args []string) error {
