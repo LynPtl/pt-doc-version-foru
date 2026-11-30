@@ -9,7 +9,8 @@ import (
 func newRepo(t *testing.T) (*Repo, string) {
 	t.Helper()
 	dir := t.TempDir()
-	r, err := Init(dir, "docs-001", Author{Name: "测试文员", Email: "clerk@example.com"})
+	gitDir := filepath.Join(t.TempDir(), "docs-001")
+	r, err := Init(gitDir, dir, "docs-001", Author{Name: "测试文员", Email: "clerk@example.com"})
 	if err != nil {
 		t.Fatalf("Init: %v", err)
 	}

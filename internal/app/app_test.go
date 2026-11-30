@@ -1,15 +1,21 @@
 package app
 
 import (
+	mrand "math/rand/v2"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/go-git/go-git/v5"
 )
 
-func newApp(t *testing.T) (*App, string) {
+func newApp(t *testing.T, o Options) (*App, string) {
 	t.Helper()
 	root := t.TempDir()
-	a, err := Init(root, "docs-001", Author{Name: "测试文员", Email: "clerk@example.com"})
+	if o.Author.Name == "" {
+		o.Author = Author{Name: "测试文员", Email: "clerk@example.com"}
+	}
+	a, err := Init(root, o)
 	if err != nil {
 		t.Fatalf("Init: %v", err)
 	}
@@ -27,76 +33,81 @@ func put(t *testing.T, root, name, content string) {
 	}
 }
 
+// blob 生成压缩不动的伪随机十六进制内容，用来可靠触发容量阈值。
+func blob(n int) string {
+	r := mrand.New(mrand.NewPCG(7, 7))
+	const hex = "0123456789abcdef"
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = hex[r.IntN(len(hex))]
+	}
+	return string(b)
+}
+
 func TestCheckinPersistsDocIDAcrossReopen(t *testing.T) {
-	a, root := newApp(t)
+	a, root := newApp(t, Options{})
 	put(t, root, "合同/a.docx", "v1")
 
-	v, err := a.Checkin([]string{"合同/a.docx"}, "首次存档")
+	vs, err := a.Checkin([]string{"合同/a.docx"}, "首次存档")
 	if err != nil {
 		t.Fatalf("Checkin: %v", err)
 	}
-	if v.Note != "首次存档" || len(v.Docs) != 1 || v.Docs[0].ID == "" {
-		t.Fatalf("unexpected version: %+v", v)
+	if len(vs) != 1 || vs[0].Note != "首次存档" || vs[0].Docs[0].ID == "" {
+		t.Fatalf("unexpected versions: %+v", vs)
 	}
-	id := v.Docs[0].ID
+	id := vs[0].Docs[0].ID
 
-	// 重开：索引必须从磁盘恢复，doc_id 不变
 	a2, err := Open(root)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	put(t, root, "合同/a.docx", "v2")
-	v2, err := a2.Checkin([]string{"合同/a.docx"}, "第二版")
+	vs2, err := a2.Checkin([]string{"合同/a.docx"}, "第二版")
 	if err != nil {
 		t.Fatalf("Checkin v2: %v", err)
 	}
-	if v2.Docs[0].ID != id {
-		t.Fatalf("doc_id changed across reopen: %q → %q", id, v2.Docs[0].ID)
+	if vs2[0].Docs[0].ID != id {
+		t.Fatalf("doc_id changed across reopen: %q → %q", id, vs2[0].Docs[0].ID)
 	}
 }
 
 func TestCheckinRejectsPathOutsideWorkspace(t *testing.T) {
-	a, root := newApp(t)
+	a, _ := newApp(t, Options{})
 	outside := filepath.Join(t.TempDir(), "steal.docx")
 	if err := os.WriteFile(outside, []byte("x"), 0o644); err != nil {
-		t.Fatalf("write: %v", err)
+		t.Fatal(err)
 	}
-
 	if _, err := a.Checkin([]string{outside}, "越界"); err == nil {
 		t.Fatal("expected error for path outside workspace")
 	}
 	if _, err := a.Checkin([]string{"../escape.docx"}, "越界"); err == nil {
 		t.Fatal("expected error for ../ escape")
 	}
-	_ = root
 }
 
 func TestCheckinAcceptsAbsolutePathInsideWorkspace(t *testing.T) {
-	a, root := newApp(t)
+	a, root := newApp(t, Options{})
 	put(t, root, "a.docx", "v1")
-	abs := filepath.Join(root, "a.docx")
-
-	v, err := a.Checkin([]string{abs}, "绝对路径存档")
+	vs, err := a.Checkin([]string{filepath.Join(root, "a.docx")}, "绝对路径存档")
 	if err != nil {
 		t.Fatalf("Checkin abs: %v", err)
 	}
-	if len(v.Docs) != 1 || v.Docs[0].Path != "a.docx" {
-		t.Fatalf("path must be normalized to workspace-relative, got %+v", v.Docs)
+	if vs[0].Docs[0].Path != "a.docx" {
+		t.Fatalf("path must be workspace-relative, got %q", vs[0].Docs[0].Path)
 	}
 }
 
 func TestRebuildIndexFromHistory(t *testing.T) {
-	a, root := newApp(t)
+	a, root := newApp(t, Options{})
 	put(t, root, "a.docx", "v1")
-	v, err := a.Checkin([]string{"a.docx"}, "首次")
+	vs, err := a.Checkin([]string{"a.docx"}, "首次")
 	if err != nil {
 		t.Fatalf("Checkin: %v", err)
 	}
-	origID := v.Docs[0].ID
+	origID := vs[0].Docs[0].ID
 
-	// 删掉索引，模拟损坏
 	if err := os.Remove(filepath.Join(root, ".docvault", "index.json")); err != nil {
-		t.Fatalf("remove index: %v", err)
+		t.Fatal(err)
 	}
 
 	a2, err := Open(root)
@@ -104,11 +115,127 @@ func TestRebuildIndexFromHistory(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	put(t, root, "a.docx", "v2")
-	v2, err := a2.Checkin([]string{"a.docx"}, "第二版")
+	vs2, err := a2.Checkin([]string{"a.docx"}, "第二版")
 	if err != nil {
 		t.Fatalf("Checkin after rebuild: %v", err)
 	}
-	if v2.Docs[0].ID != origID {
-		t.Fatalf("doc_id not rebuilt from history: want %q got %q", origID, v2.Docs[0].ID)
+	if vs2[0].Docs[0].ID != origID {
+		t.Fatalf("doc_id not rebuilt: want %q got %q", origID, vs2[0].Docs[0].ID)
+	}
+}
+
+func TestAutoShardSwitchesAtLimit(t *testing.T) {
+	a, root := newApp(t, Options{LimitBytes: 2048})
+	put(t, root, "big.docx", blob(8000))
+
+	vs, err := a.Checkin([]string{"big.docx"}, "大文件首次")
+	if err != nil {
+		t.Fatalf("Checkin: %v", err)
+	}
+	if vs[0].Repo != "docs-001" {
+		t.Fatalf("first commit must land in docs-001, got %s", vs[0].Repo)
+	}
+
+	st := a.Status()
+	if st.Active != "docs-002" {
+		t.Fatalf("active shard must roll to docs-002, got %s", st.Active)
+	}
+	if st.Sealed != 1 {
+		t.Fatalf("docs-001 must be sealed, sealed=%d", st.Sealed)
+	}
+
+	put(t, root, "other.docx", "small")
+	vs2, err := a.Checkin([]string{"other.docx"}, "新文件")
+	if err != nil {
+		t.Fatalf("Checkin after roll: %v", err)
+	}
+	if vs2[0].Repo != "docs-002" {
+		t.Fatalf("new writes must go to docs-002, got %s", vs2[0].Repo)
+	}
+}
+
+func TestCarryOverKeepsDocIDAndRecordsSource(t *testing.T) {
+	a, root := newApp(t, Options{LimitBytes: 2048})
+	put(t, root, "big.docx", blob(8000))
+	vs, err := a.Checkin([]string{"big.docx"}, "首次")
+	if err != nil {
+		t.Fatalf("Checkin: %v", err)
+	}
+	id := vs[0].Docs[0].ID
+	firstHash := vs[0].Hash
+
+	put(t, root, "big.docx", blob(8000))
+	vs2, err := a.Checkin([]string{"big.docx"}, "改过之后")
+	if err != nil {
+		t.Fatalf("Checkin after roll: %v", err)
+	}
+
+	v := vs2[len(vs2)-1]
+	if v.Repo != "docs-002" {
+		t.Fatalf("carry-over must land in docs-002, got %s", v.Repo)
+	}
+	if v.CarriedFrom != "docs-001@"+firstHash[:7] {
+		t.Fatalf("carried_from = %q, want docs-001@%s", v.CarriedFrom, firstHash[:7])
+	}
+	if v.Docs[0].ID != id {
+		t.Fatalf("doc_id must survive carry-over: %q → %q", id, v.Docs[0].ID)
+	}
+
+	all, err := a.Log("big.docx")
+	if err != nil {
+		t.Fatalf("Log: %v", err)
+	}
+	if len(all) != 2 {
+		t.Fatalf("log must span both shards, got %d entries", len(all))
+	}
+}
+
+func TestStateLossRecoversActiveShard(t *testing.T) {
+	a, root := newApp(t, Options{LimitBytes: 2048})
+	put(t, root, "big.docx", blob(8000))
+	if _, err := a.Checkin([]string{"big.docx"}, "首次"); err != nil {
+		t.Fatalf("Checkin: %v", err)
+	}
+
+	if err := os.Remove(filepath.Join(root, ".docvault", "state.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	a2, err := Open(root)
+	if err != nil {
+		t.Fatalf("Open after state loss: %v", err)
+	}
+	if a2.Active() != "docs-002" {
+		t.Fatalf("recovered active = %s, want docs-002", a2.Active())
+	}
+	put(t, root, "b.docx", "v1")
+	if _, err := a2.Checkin([]string{"b.docx"}, "恢复后仍可写"); err != nil {
+		t.Fatalf("Checkin after recovery: %v", err)
+	}
+}
+
+func TestSyncPushesToLocalBareRemote(t *testing.T) {
+	remoteBase := t.TempDir()
+	a, root := newApp(t, Options{Remote: remoteBase})
+
+	bare := filepath.Join(remoteBase, "docs-001.git")
+	if _, err := git.PlainInit(bare, true); err != nil {
+		t.Fatalf("init bare: %v", err)
+	}
+
+	put(t, root, "a.docx", "v1")
+	if _, err := a.Checkin([]string{"a.docx"}, "首次"); err != nil {
+		t.Fatalf("Checkin: %v", err)
+	}
+	if a.Status().Pending {
+		t.Fatal("push to local bare remote should have succeeded")
+	}
+
+	br, err := git.PlainOpen(bare)
+	if err != nil {
+		t.Fatalf("open bare: %v", err)
+	}
+	if _, err := br.Head(); err != nil {
+		t.Fatalf("bare remote has no head: %v", err)
 	}
 }

@@ -13,9 +13,14 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/go-git/go-billy/v5/osfs"
 	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/cache"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/storage"
+	"github.com/go-git/go-git/v5/storage/filesystem"
 
 	"pt-doc-version-foru/internal/msg"
 )
@@ -35,40 +40,50 @@ type Author struct {
 
 // Repo 是一个分片仓库的工作区。
 type Repo struct {
-	dir    string
+	dir    string // 工作区
+	gitDir string // 仓库存储，位于 .docvault/repos/<name> 下
 	name   string // 分片仓名，例如 docs-001
 	author Author
 	git    *git.Repository
+	storer storage.Storer
 }
 
 // Version 是历史里的一条记录。
 type Version struct {
-	Hash string
-	Time time.Time
-	Note string
-	Repo string
-	Docs []msg.Doc
+	Hash        string
+	Time        time.Time
+	Note        string
+	Repo        string
+	Source      string
+	CarriedFrom string
+	Docs        []msg.Doc
 }
 
-// Init 在 dir 建立工作区与仓库。
-func Init(dir, name string, a Author) (*Repo, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+// Init 在 gitDir 建立仓库存储，worktree 作为工作区。
+// 两者分离是为了让多个分片仓共用同一个工作区，且工作目录里不出现 .git 目录。
+func Init(gitDir, worktree, name string, a Author) (*Repo, error) {
+	if err := os.MkdirAll(gitDir, 0o755); err != nil {
 		return nil, err
 	}
-	r, err := git.PlainInit(dir, false)
+	if err := os.MkdirAll(worktree, 0o755); err != nil {
+		return nil, err
+	}
+	st := filesystem.NewStorage(osfs.New(gitDir), cache.NewObjectLRUDefault())
+	r, err := git.Init(st, osfs.New(worktree))
 	if err != nil {
 		return nil, fmt.Errorf("初始化仓库: %w", err)
 	}
-	return &Repo{dir: dir, name: name, author: a, git: r}, nil
+	return &Repo{dir: worktree, gitDir: gitDir, name: name, author: a, git: r, storer: st}, nil
 }
 
-// Open 打开已有工作区。
-func Open(dir, name string, a Author) (*Repo, error) {
-	r, err := git.PlainOpen(dir)
+// Open 打开已有分片仓。
+func Open(gitDir, worktree, name string, a Author) (*Repo, error) {
+	st := filesystem.NewStorage(osfs.New(gitDir), cache.NewObjectLRUDefault())
+	r, err := git.Open(st, osfs.New(worktree))
 	if err != nil {
-		return nil, fmt.Errorf("打开仓库: %w", err)
+		return nil, fmt.Errorf("打开仓库 %s: %w", name, err)
 	}
-	return &Repo{dir: dir, name: name, author: a, git: r}, nil
+	return &Repo{dir: worktree, gitDir: gitDir, name: name, author: a, git: r, storer: st}, nil
 }
 
 // Dir 返回工作区路径。
@@ -80,6 +95,11 @@ func (r *Repo) Name() string { return r.name }
 // Checkin 把 paths 的当前内容提交为一个版本。
 // ids 是 path → doc_id，缺失时该文件的 doc_id 记为空（由上层补齐）。
 func (r *Repo) Checkin(paths []string, note string, ids map[string]string) (Version, error) {
+	return r.CheckinWith(paths, note, ids, "auto", "")
+}
+
+// CheckinWith 允许指定来源与承接信息（分片切换时用于记录 carried_from）。
+func (r *Repo) CheckinWith(paths []string, note string, ids map[string]string, source, carriedFrom string) (Version, error) {
 	wt, err := r.git.Worktree()
 	if err != nil {
 		return Version{}, err
@@ -106,10 +126,11 @@ func (r *Repo) Checkin(paths []string, note string, ids map[string]string) (Vers
 	}
 
 	h, err := r.commit(msg.Commit{
-		Note:   note,
-		Source: "auto",
-		Repo:   r.name,
-		Docs:   docs,
+		Note:        note,
+		Source:      source,
+		Repo:        r.name,
+		CarriedFrom: carriedFrom,
+		Docs:        docs,
 	})
 	if err != nil {
 		return Version{}, err
@@ -142,11 +163,13 @@ func (r *Repo) Versions(path string) ([]Version, error) {
 		for _, d := range m.Docs {
 			if d.Path == path {
 				out = append(out, Version{
-					Hash: c.Hash.String(),
-					Time: c.Committer.When,
-					Note: m.Note,
-					Repo: m.Repo,
-					Docs: m.Docs,
+					Hash:        c.Hash.String(),
+					Time:        c.Committer.When,
+					Note:        m.Note,
+					Repo:        m.Repo,
+					Source:      m.Source,
+					CarriedFrom: m.CarriedFrom,
+					Docs:        m.Docs,
 				})
 				break
 			}
@@ -212,6 +235,27 @@ func (r *Repo) Restore(path, version string) (Version, error) {
 	return r.versionOf(h)
 }
 
+// FileAt 返回某个版本里某个文件的内容。
+func (r *Repo) FileAt(version, path string) ([]byte, error) {
+	c, err := r.git.CommitObject(plumbing.NewHash(version))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrNotFound, err)
+	}
+	tree, err := c.Tree()
+	if err != nil {
+		return nil, err
+	}
+	f, err := tree.File(filepath.ToSlash(path))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrNotFound, err)
+	}
+	content, err := f.Contents()
+	if err != nil {
+		return nil, err
+	}
+	return []byte(content), nil
+}
+
 // versionOf 把提交 hash 读成一条历史记录。
 func (r *Repo) versionOf(hash string) (Version, error) {
 	c, err := r.git.CommitObject(plumbing.NewHash(hash))
@@ -222,7 +266,15 @@ func (r *Repo) versionOf(hash string) (Version, error) {
 	if err != nil {
 		return Version{}, err
 	}
-	return Version{Hash: c.Hash.String(), Time: c.Committer.When, Note: m.Note, Repo: m.Repo, Docs: m.Docs}, nil
+	return Version{
+		Hash:        c.Hash.String(),
+		Time:        c.Committer.When,
+		Note:        m.Note,
+		Repo:        m.Repo,
+		Source:      m.Source,
+		CarriedFrom: m.CarriedFrom,
+		Docs:        m.Docs,
+	}, nil
 }
 
 func (r *Repo) commit(m msg.Commit) (string, error) {
@@ -287,4 +339,54 @@ func (r *Repo) AllDocs() ([]msg.Doc, error) {
 		out[i], out[j] = out[j], out[i]
 	}
 	return out, nil
+}
+
+// Push 把本地分支推送到远端；已是最新不算失败。
+// url 可以是 https 地址、本地裸仓库路径或 file:// 路径——测试用本地裸仓库。
+func (r *Repo) Push(url string) error {
+	if _, err := r.git.Remote("origin"); err == nil {
+		if err := r.git.DeleteRemote("origin"); err != nil {
+			return fmt.Errorf("重置远端: %w", err)
+		}
+	}
+	rem, err := r.git.CreateRemote(&config.RemoteConfig{Name: "origin", URLs: []string{url}})
+	if err != nil {
+		return fmt.Errorf("配置远端: %w", err)
+	}
+	err = rem.Push(&git.PushOptions{RefSpecs: []config.RefSpec{"refs/heads/*:refs/heads/*"}})
+	if errors.Is(err, git.NoErrAlreadyUpToDate) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("推送失败: %w", err)
+	}
+	return nil
+}
+
+// HeadAuthor 返回最后一次提交的作者，用于状态丢失后恢复身份。
+func (r *Repo) HeadAuthor() (Author, error) {
+	head, err := r.git.Head()
+	if err != nil {
+		return Author{}, err
+	}
+	c, err := r.git.CommitObject(head.Hash())
+	if err != nil {
+		return Author{}, err
+	}
+	return Author{Name: c.Author.Name, Email: c.Author.Email}, nil
+}
+
+// Bytes 返回该分片仓的实际占用（仓库目录下全部文件之和）。
+func (r *Repo) Bytes() (int64, error) {
+	var total int64
+	err := filepath.Walk(r.gitDir, func(_ string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total, err
 }

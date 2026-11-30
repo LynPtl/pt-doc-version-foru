@@ -1,4 +1,4 @@
-// Package app 把存储层、索引层和本地状态拼成一个可用的产品内核。
+// Package app 把存储层、索引层和分片策略拼成一个可用的产品内核。
 package app
 
 import (
@@ -7,81 +7,132 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 
 	"pt-doc-version-foru/internal/index"
+	"pt-doc-version-foru/internal/msg"
 	"pt-doc-version-foru/internal/store"
 )
 
 // Author 是提交者身份。
 type Author = store.Author
 
-// ErrOutside 表示要操作的文件不在工作目录内。
-var ErrOutside = errors.New("该文件不在「我的文档」里，无法存档")
+var (
+	// ErrOutside 表示要操作的文件不在工作目录内。
+	ErrOutside = errors.New("该文件不在「我的文档」里，无法存档")
+	// ErrNoShard 表示没有可写入的分片仓。
+	ErrNoShard = errors.New("找不到可写入的仓库")
+)
 
 const (
 	stateDir  = ".docvault"
 	stateFile = "state.json"
 	indexFile = "index.json"
+	reposDir  = "repos"
+
+	// DefaultLimitBytes 是单仓封存阈值：500MB 上限 − 50MB 单文件上限。
+	DefaultLimitBytes int64 = (500 - 50) << 20
+	// DefaultRepo 是第一个分片仓的名字。
+	DefaultRepo = "docs-001"
 )
 
+// Options 是初始化参数。
+type Options struct {
+	Author     Author
+	Remote     string // 远端基地址；分片仓地址 = Remote/<name>.git，留空则只做本地
+	LimitBytes int64
+}
+
+// Shard 是一个物理分片仓的元数据。
+type Shard struct {
+	Name   string `json:"name"`
+	Sealed bool   `json:"sealed"`
+}
+
 type state struct {
-	Repo   string `json:"repo"`
-	Author Author `json:"author"`
+	Author     Author  `json:"author"`
+	Remote     string  `json:"remote,omitempty"`
+	LimitBytes int64   `json:"limit_bytes"`
+	Active     string  `json:"active"`
+	Shards     []Shard `json:"shards"`
+	Pending    bool    `json:"pending"`
 }
 
 // App 是一个工作目录上的完整会话。
 type App struct {
-	root string
-	repo *store.Repo
-	idx  *index.Index
-	st   state
+	root  string
+	st    state
+	idx   *index.Index
+	repos map[string]*store.Repo
 }
 
-// Init 在工作目录上建立仓库与本地状态。
-func Init(root, repoName string, a Author) (*App, error) {
+// Init 在工作目录上建立第一个分片仓与本地状态。
+func Init(root string, o Options) (*App, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Join(abs, stateDir), 0o755); err != nil {
+	if o.LimitBytes <= 0 {
+		o.LimitBytes = DefaultLimitBytes
+	}
+	if err := os.MkdirAll(filepath.Join(abs, stateDir, reposDir), 0o755); err != nil {
 		return nil, err
 	}
-	r, err := store.Init(abs, repoName, a)
-	if err != nil {
-		return nil, err
+
+	st := state{
+		Author:     o.Author,
+		Remote:     o.Remote,
+		LimitBytes: o.LimitBytes,
+		Active:     DefaultRepo,
+		Shards:     []Shard{{Name: DefaultRepo}},
 	}
-	st := state{Repo: repoName, Author: a}
-	if err := saveState(abs, st); err != nil {
+	a := &App{root: abs, st: st, repos: map[string]*store.Repo{}}
+	if _, err := a.ensureRepo(DefaultRepo); err != nil {
 		return nil, err
 	}
 	ix, err := index.Open(filepath.Join(abs, stateDir, indexFile))
 	if err != nil {
 		return nil, err
 	}
-	return &App{root: abs, repo: r, idx: ix, st: st}, nil
+	a.idx = ix
+	if err := a.saveState(); err != nil {
+		return nil, err
+	}
+	return a, nil
 }
 
-// Open 打开已有工作目录；索引缺失或为空时从历史重建。
+// Open 打开已有工作目录；状态或索引缺失时从磁盘与历史重建。
 func Open(root string) (*App, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
 	}
 	st, err := loadState(abs)
+	recovered := false
 	if err != nil {
-		return nil, err
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		st, err = recoverState(abs, DefaultLimitBytes)
+		if err != nil {
+			return nil, err
+		}
+		recovered = true
 	}
-	r, err := store.Open(abs, st.Repo, st.Author)
-	if err != nil {
-		return nil, err
+	a := &App{root: abs, st: st, repos: map[string]*store.Repo{}}
+	for _, s := range st.Shards {
+		if _, err := a.ensureRepo(s.Name); err != nil {
+			return nil, err
+		}
 	}
 	ix, err := index.Open(filepath.Join(abs, stateDir, indexFile))
 	if err != nil {
 		return nil, err
 	}
 	if ix.Len() == 0 {
-		docs, derr := r.AllDocs()
+		docs, derr := a.allDocs()
 		if derr != nil {
 			return nil, derr
 		}
@@ -94,92 +145,456 @@ func Open(root string) (*App, error) {
 			}
 		}
 	}
-	return &App{root: abs, repo: r, idx: ix, st: st}, nil
+	a.idx = ix
+	if recovered {
+		if err := a.saveState(); err != nil {
+			return nil, err
+		}
+	}
+	return a, nil
 }
 
 // Root 返回工作目录。
 func (a *App) Root() string { return a.root }
 
-// RepoName 返回分片仓名。
-func (a *App) RepoName() string { return a.st.Repo }
+// Active 返回当前可写入的分片仓名。
+func (a *App) Active() string { return a.st.Active }
 
-// Files 返回索引里已登记的文件数。
+// Files 返回已登记的文件数。
 func (a *App) Files() int { return a.idx.Len() }
 
-// Checkin 存档一批文件，返回新版本。
-func (a *App) Checkin(paths []string, note string) (store.Version, error) {
-	if len(paths) == 0 {
-		return store.Version{}, errors.New("请指定要存档的文件")
+// Status 是容量看门狗需要的数字。
+type Status struct {
+	Active     string
+	ShardBytes int64
+	UsedBytes  int64
+	LimitBytes int64
+	Shards     int
+	Sealed     int
+	Pending    bool
+}
+
+// Status 返回当前容量状况。
+func (a *App) Status() Status {
+	s := Status{
+		Active:     a.st.Active,
+		LimitBytes: a.st.LimitBytes,
+		Shards:     len(a.st.Shards),
+		Pending:    a.st.Pending,
 	}
-	rel := make([]string, 0, len(paths))
-	ids := make(map[string]string, len(paths))
-	for _, p := range paths {
-		rp, err := a.rel(p)
-		if err != nil {
-			return store.Version{}, err
+	for _, sh := range a.st.Shards {
+		r := a.repos[sh.Name]
+		if r == nil {
+			continue
 		}
-		rel = append(rel, rp)
-		ids[rp] = a.idx.Resolve(rp)
+		b, err := r.Bytes()
+		if err != nil {
+			continue
+		}
+		s.UsedBytes += b
+		if sh.Name == a.st.Active {
+			s.ShardBytes = b
+		}
+		if sh.Sealed {
+			s.Sealed++
+		}
+	}
+	return s
+}
+
+// Checkin 存档一批文件，必要时自动切仓，返回本次产生的版本。
+func (a *App) Checkin(paths []string, note string) ([]store.Version, error) {
+	if len(paths) == 0 {
+		return nil, errors.New("请指定要存档的文件")
+	}
+	rel, err := a.relAll(paths)
+	if err != nil {
+		return nil, err
 	}
 
-	v, err := a.repo.Checkin(rel, note, ids)
+	var carry, normal []string
+	for _, p := range rel {
+		if _, sealed := a.locate(p); sealed {
+			carry = append(carry, p)
+		} else {
+			normal = append(normal, p)
+		}
+	}
+
+	ids := make(map[string]string, len(rel))
+	for _, p := range rel {
+		ids[p] = a.idx.Resolve(p)
+	}
+
+	active := a.repos[a.st.Active]
+	var out []store.Version
+
+	if len(normal) > 0 {
+		v, err := active.CheckinWith(normal, note, ids, "auto", "")
+		if err != nil && !errors.Is(err, store.ErrNoChange) {
+			return nil, err
+		}
+		if err == nil {
+			out = append(out, v)
+		}
+	}
+
+	// 上一版在已封存的仓里：在 active 仓建承接提交，doc_id 不变。
+	for _, p := range carry {
+		src, hash := a.sourceOf(p)
+		v, err := active.CheckinWith([]string{p}, note, ids, "carry", src+"@"+short(hash))
+		if errors.Is(err, store.ErrNoChange) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+
+	if len(out) == 0 {
+		return nil, store.ErrNoChange
+	}
+	if err := a.idx.Save(a.indexPath()); err != nil {
+		return nil, err
+	}
+	if err := a.afterWrite(); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// Log 返回某个文件的历史，跨全部分片仓，最新在前。
+func (a *App) Log(path string) ([]store.Version, error) {
+	rp, err := a.relAll([]string{path})
+	if err != nil {
+		return nil, err
+	}
+	var out []store.Version
+	for _, sh := range a.st.Shards {
+		r := a.repos[sh.Name]
+		if r == nil {
+			continue
+		}
+		vs, err := r.Versions(rp[0])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, vs...)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].Time.Equal(out[j].Time) {
+			return out[i].Time.After(out[j].Time)
+		}
+		// 同一秒内：后建的分片仓更新
+		return out[i].Repo > out[j].Repo
+	})
+	return out, nil
+}
+
+// Restore 把文件恢复到指定版本；内容取自已封存仓时，落到 active 仓。
+func (a *App) Restore(path, version string) (store.Version, error) {
+	rp, err := a.relAll([]string{path})
+	if err != nil {
+		return store.Version{}, err
+	}
+	p := rp[0]
+
+	src, ok := a.repoWith(p, version)
+	if !ok {
+		return store.Version{}, store.ErrNotFound
+	}
+	content, err := src.FileAt(version, p)
+	if err != nil {
+		return store.Version{}, err
+	}
+	full := filepath.Join(a.root, filepath.FromSlash(p))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		return store.Version{}, err
+	}
+	if err := os.WriteFile(full, content, 0o644); err != nil {
+		return store.Version{}, err
+	}
+
+	ids := map[string]string{p: a.idx.Resolve(p)}
+	carriedFrom := ""
+	for _, sh := range a.st.Shards {
+		if sh.Name == src.Name() && sh.Sealed {
+			carriedFrom = src.Name() + "@" + short(version)
+		}
+	}
+	v, err := a.repos[a.st.Active].CheckinWith([]string{p}, "恢复到 "+short(version)+" 的版本", ids, "restore", carriedFrom)
 	if err != nil {
 		return store.Version{}, err
 	}
 	if err := a.idx.Save(a.indexPath()); err != nil {
 		return store.Version{}, err
 	}
-	return v, nil
+	return v, a.afterWrite()
 }
 
-// Log 返回某个文件的历史，最新在前。
-func (a *App) Log(path string) ([]store.Version, error) {
-	rp, err := a.rel(path)
-	if err != nil {
-		return nil, err
+// Sync 把尚未推送的分片仓推到远端。
+func (a *App) Sync() error {
+	if a.st.Remote == "" {
+		return nil
 	}
-	return a.repo.Versions(rp)
+	var firstErr error
+	for _, sh := range a.st.Shards {
+		r := a.repos[sh.Name]
+		if r == nil {
+			continue
+		}
+		if err := r.Push(a.remoteURL(sh.Name)); err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("%s: %w", sh.Name, err)
+		}
+	}
+	if firstErr != nil {
+		a.st.Pending = true
+		a.saveState()
+		return firstErr
+	}
+	if a.st.Pending {
+		a.st.Pending = false
+		a.saveState()
+	}
+	return nil
 }
 
-// Restore 把文件恢复到指定版本，生成新提交。
-func (a *App) Restore(path, version string) (store.Version, error) {
-	rp, err := a.rel(path)
+func (a *App) remoteURL(name string) string {
+	return strings.TrimRight(a.st.Remote, "/") + "/" + name + ".git"
+}
+
+// afterWrite 负责切仓与推送。
+func (a *App) afterWrite() error {
+	active := a.repos[a.st.Active]
+	b, err := active.Bytes()
 	if err != nil {
-		return store.Version{}, err
+		return err
 	}
-	return a.repo.Restore(rp, version)
+	if b >= a.st.LimitBytes {
+		if err := a.rollShard(); err != nil {
+			return err
+		}
+	}
+	return a.syncBestEffort()
+}
+
+// rollShard 封存当前仓并启用下一个。
+func (a *App) rollShard() error {
+	for i := range a.st.Shards {
+		if a.st.Shards[i].Name == a.st.Active {
+			a.st.Shards[i].Sealed = true
+		}
+	}
+	next := ""
+	for n := len(a.st.Shards) + 1; ; n++ {
+		cand := fmt.Sprintf("docs-%03d", n)
+		if _, err := os.Stat(filepath.Join(a.root, stateDir, reposDir, cand)); os.IsNotExist(err) {
+			next = cand
+			break
+		}
+	}
+	a.st.Shards = append(a.st.Shards, Shard{Name: next})
+	a.st.Active = next
+	if _, err := a.ensureRepo(next); err != nil {
+		return err
+	}
+	return a.saveState()
+}
+
+func (a *App) syncBestEffort() error {
+	if a.st.Remote == "" {
+		return nil
+	}
+	if err := a.Sync(); err != nil {
+		// 本地提交是安全的，推送失败不阻断存档
+		return nil
+	}
+	return nil
+}
+
+func (a *App) ensureRepo(name string) (*store.Repo, error) {
+	if r, ok := a.repos[name]; ok {
+		return r, nil
+	}
+	gitDir := filepath.Join(a.root, stateDir, reposDir, name)
+	r, err := store.Open(gitDir, a.root, name, a.st.Author)
+	if err != nil {
+		r, err = store.Init(gitDir, a.root, name, a.st.Author)
+		if err != nil {
+			return nil, err
+		}
+	}
+	a.repos[name] = r
+	return r, nil
+}
+
+// locate 判断文件最新一版在哪个仓，以及那个仓是否已封存。
+func (a *App) locate(p string) (*store.Repo, bool) {
+	best := time.Time{}
+	var bestRepo *store.Repo
+	for _, sh := range a.st.Shards {
+		r := a.repos[sh.Name]
+		if r == nil {
+			continue
+		}
+		vs, err := r.Versions(p)
+		if err != nil || len(vs) == 0 {
+			continue
+		}
+		if vs[0].Time.After(best) {
+			best = vs[0].Time
+			bestRepo = r
+		}
+	}
+	if bestRepo == nil {
+		return nil, false
+	}
+	for _, sh := range a.st.Shards {
+		if sh.Name == bestRepo.Name() {
+			return bestRepo, sh.Sealed
+		}
+	}
+	return bestRepo, false
+}
+
+// sourceOf 返回文件最新一版所在的仓名与版本号。
+func (a *App) sourceOf(p string) (string, string) {
+	r, _ := a.locate(p)
+	if r == nil {
+		return "", ""
+	}
+	vs, _ := r.Versions(p)
+	if len(vs) == 0 {
+		return r.Name(), ""
+	}
+	return r.Name(), vs[0].Hash
+}
+
+// repoWith 找到持有某个版本的仓。
+func (a *App) repoWith(p, version string) (*store.Repo, bool) {
+	for _, sh := range a.st.Shards {
+		r := a.repos[sh.Name]
+		if r == nil {
+			continue
+		}
+		vs, err := r.Versions(p)
+		if err != nil {
+			continue
+		}
+		for _, v := range vs {
+			if v.Hash == version {
+				return r, true
+			}
+		}
+	}
+	return nil, false
+}
+
+func (a *App) allDocs() ([]msg.Doc, error) {
+	var out []msg.Doc
+	for _, sh := range a.st.Shards {
+		r := a.repos[sh.Name]
+		if r == nil {
+			continue
+		}
+		docs, err := r.AllDocs()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, docs...)
+	}
+	return out, nil
 }
 
 func (a *App) indexPath() string {
 	return filepath.Join(a.root, stateDir, indexFile)
 }
 
-// rel 把用户给的路径规范成工作目录内的相对路径（斜杠分隔）。
-func (a *App) rel(p string) (string, error) {
-	abs := p
-	if !filepath.IsAbs(abs) {
-		abs = filepath.Join(a.root, p)
+// relAll 把用户给的路径规范成工作目录内的相对路径。
+func (a *App) relAll(paths []string) ([]string, error) {
+	out := make([]string, 0, len(paths))
+	seen := map[string]bool{}
+	for _, p := range paths {
+		abs := p
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(a.root, p)
+		}
+		abs, err := filepath.Abs(abs)
+		if err != nil {
+			return nil, err
+		}
+		rp, err := filepath.Rel(a.root, abs)
+		if err != nil {
+			return nil, err
+		}
+		if rp == ".." || strings.HasPrefix(rp, ".."+string(filepath.Separator)) {
+			return nil, fmt.Errorf("%w：%s", ErrOutside, p)
+		}
+		rp = filepath.ToSlash(rp)
+		if seen[rp] {
+			continue
+		}
+		seen[rp] = true
+		out = append(out, rp)
 	}
-	abs, err := filepath.Abs(abs)
-	if err != nil {
-		return "", err
-	}
-	rp, err := filepath.Rel(a.root, abs)
-	if err != nil {
-		return "", err
-	}
-	if rp == ".." || strings.HasPrefix(rp, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("%w：%s", ErrOutside, p)
-	}
-	return filepath.ToSlash(rp), nil
+	return out, nil
 }
 
-func saveState(root string, st state) error {
-	b, err := json.MarshalIndent(st, "", "  ")
+func (a *App) saveState() error {
+	b, err := json.MarshalIndent(a.st, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(root, stateDir, stateFile), b, 0o644)
+	if err := os.MkdirAll(filepath.Join(a.root, stateDir), 0o755); err != nil {
+		return err
+	}
+	tmp := filepath.Join(a.root, stateDir, stateFile+".tmp")
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(a.root, stateDir, stateFile))
+}
+
+// recoverState 在 state.json 丢失时，从磁盘上的分片仓推断状态。
+func recoverState(root string, limit int64) (state, error) {
+	dir := filepath.Join(root, stateDir, reposDir)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return state{}, fmt.Errorf("找不到工作目录状态，也没有可恢复的仓库: %w", err)
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), "docs-") {
+			names = append(names, e.Name())
+		}
+	}
+	if len(names) == 0 {
+		return state{}, errors.New("找不到可恢复的仓库")
+	}
+	sort.Strings(names)
+
+	st := state{LimitBytes: limit}
+	for _, n := range names {
+		r, err := store.Open(filepath.Join(dir, n), root, n, Author{})
+		if err != nil {
+			return state{}, err
+		}
+		b, err := r.Bytes()
+		sealed := err == nil && b >= st.LimitBytes
+		st.Shards = append(st.Shards, Shard{Name: n, Sealed: sealed})
+		if au, err := r.HeadAuthor(); err == nil && au.Name != "" {
+			st.Author = au
+		}
+	}
+	st.Active = names[len(names)-1]
+	for i := len(st.Shards) - 1; i >= 0; i-- {
+		if !st.Shards[i].Sealed {
+			st.Active = st.Shards[i].Name
+			break
+		}
+	}
+	return st, nil
 }
 
 func loadState(root string) (state, error) {
@@ -191,5 +606,15 @@ func loadState(root string) (state, error) {
 	if err := json.Unmarshal(b, &st); err != nil {
 		return state{}, fmt.Errorf("本地状态损坏: %w", err)
 	}
+	if st.LimitBytes <= 0 {
+		st.LimitBytes = DefaultLimitBytes
+	}
 	return st, nil
+}
+
+func short(hash string) string {
+	if len(hash) > 7 {
+		return hash[:7]
+	}
+	return hash
 }
