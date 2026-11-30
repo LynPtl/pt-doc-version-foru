@@ -54,6 +54,8 @@ func main() {
 		err = cmdMerge(os.Args[2:])
 	case "status":
 		err = cmdStatus(os.Args[2:])
+	case "usage":
+		err = cmdUsage(os.Args[2:])
 	case "sync":
 		err = cmdSync(os.Args[2:])
 	case "mcp":
@@ -96,6 +98,7 @@ func usage() {
   docvault compare <文件> [--a main] [--b 线名]
   docvault merge   <文件> <线名> <最终稿路径> [--note "说明"]
   docvault status
+  docvault usage [--set-used-mb 数字]   （看容量；登记账号里其它仓库的占用）
   docvault sync
   docvault mcp          （给 agent 调用的 stdio 服务）
   docvault ui [--port 8787] [--open]   （本机页面：文件、时间线、回滚）
@@ -298,6 +301,28 @@ func cmdRestore(args []string) error {
 	return nil
 }
 
+func cmdUsage(args []string) error {
+	_, opts := splitArgs(args)
+	a, err := app.Open(root())
+	if err != nil {
+		return err
+	}
+	if v, ok := opts["set-used-mb"]; ok {
+		var mb int64
+		if _, err := fmt.Sscanf(v, "%d", &mb); err != nil || mb < 0 {
+			return errors.New("--set-used-mb 需要一个非负整数（MB）")
+		}
+		if err := a.SetBaseline(mb); err != nil {
+			return err
+		}
+		fmt.Printf("已登记：其它仓库占用 %d MB\n", mb)
+	}
+	printCapacity(a)
+	fmt.Println("说明：Gitee 没有查询账号容量的接口，其它仓库的占用请在 Gitee 设置里看一个数，")
+	fmt.Println("      然后用 docvault usage --set-used-mb <数字> 登记一次；我方仓库的占用是实时测量的。")
+	return nil
+}
+
 func cmdStatus(args []string) error {
 	a, err := app.Open(root())
 	if err != nil {
@@ -412,9 +437,15 @@ func cmdSync(args []string) error {
 
 func printCapacity(a *app.App) {
 	st := a.Status()
-	fmt.Printf("容量：账号 %.1f MB / %.1f MB（%.0f%%）· 当前仓 %s %.1f MB / %.1f MB\n",
-		toMB(st.UsedBytes), toMB(st.QuotaBytes), percent(st.UsedBytes, st.QuotaBytes),
+	fmt.Printf("容量：我方仓库 %.1f MB（配额 %.1f MB）· 当前仓 %s %.1f MB / %.1f MB\n",
+		toMB(st.UsedBytes-st.Baseline), toMB(st.QuotaBytes),
 		st.Active, toMB(st.ShardBytes), toMB(st.LimitBytes))
+	if st.Baseline > 0 {
+		fmt.Printf("      账号合计约 %.1f MB（含已登记其它仓库 %.1f MB，%.0f%%）\n",
+			toMB(st.UsedBytes), toMB(st.Baseline), percent(st.UsedBytes, st.QuotaBytes))
+	} else {
+		fmt.Println("      其它仓库未登记（用 docvault usage --set-used-mb 登记）")
+	}
 	if st.Pending {
 		fmt.Println("提示：有未推送的提交，运行 docvault sync 重试")
 	}
@@ -594,10 +625,15 @@ func cmdDoctor(args []string) error {
 	st := a.Status()
 	fmt.Printf("工作目录：%s\n", a.Root())
 	fmt.Printf("仓库：%d 个（已封存 %d），当前写入 %s\n", st.Shards, st.Sealed, st.Active)
-	fmt.Printf("容量：账号 %.1f MB / %.1f MB（%.0f%%），当前仓 %.1f MB / %.1f MB\n",
-		float64(st.UsedBytes)/(1<<20), float64(st.QuotaBytes)/(1<<20),
-		percent(st.UsedBytes, st.QuotaBytes),
+	fmt.Printf("容量：我方仓库 %.1f MB / 配额 %.1f MB；当前仓 %.1f MB / %.1f MB\n",
+		float64(st.UsedBytes-st.Baseline)/(1<<20), float64(st.QuotaBytes)/(1<<20),
 		float64(st.ShardBytes)/(1<<20), float64(st.LimitBytes)/(1<<20))
+	if st.Baseline > 0 {
+		fmt.Printf("      已登记其它仓库 %.1f MB，账号合计约 %.1f MB（%.0f%%）\n",
+			float64(st.Baseline)/(1<<20), float64(st.UsedBytes)/(1<<20), percent(st.UsedBytes, st.QuotaBytes))
+	} else {
+		fmt.Println("      其它仓库未登记（Gitee 不提供容量接口；用 docvault usage --set-used-mb 登记）")
+	}
 	switch a.TokenSource() {
 	case "env":
 		fmt.Println("令牌：来自环境变量 DOCVAULT_TOKEN")

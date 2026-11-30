@@ -227,7 +227,18 @@ docvault ui --open        # 默认 127.0.0.1:8787
 
 - 单仓封存阈值 **450 MB = 500 MB 上限 − 50 MB 单文件上限**，保证任何合法文件都放得下
 - 5 GB 是**账号总量**（`init --quota-gb` 可改）；到 90% 提示、95% 拒存
-- 界面同时显示两个数：`账号已用 7.6 MB / 5 GB · 当前仓 7.6 MB / 450 MB`
+- 界面显示：`我方仓库 7.6 MB / 配额 5 GB · 当前仓 7.6 MB / 450 MB`
+
+**关于"账号已用"的诚实说明**：Gitee 的 OpenAPI 没有容量字段（`size`/`storage` 都不存在），
+所以**只有我们自己的分片仓是实时测量的**，账号里其它仓库的占用拿不到。
+交付时在 Gitee 设置里看一个数，用 `docvault usage --set-used-mb <数字>` 登记一次：
+
+```bash
+docvault usage                    # 看我方仓库 + 是否登记过其它仓库
+docvault usage --set-used-mb 320  # 登记其它仓库已用 320 MB
+```
+
+登记后显示：`账号合计约 327.6 MB（含已登记其它仓库 320 MB，6%）`。
 - 删除文件**不释放**容量（git 只增不减），这一点在界面上明示
 - `export_archive` 导出 `shards/<仓名>/` + `MANIFEST.json` + `SHA256SUMS`，每个仓目录都是完整 git 仓库
 

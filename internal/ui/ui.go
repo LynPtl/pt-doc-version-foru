@@ -119,17 +119,18 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.app.Status()
 	_, hasOffice := render.FindSoffice()
 	writeJSON(w, 200, map[string]any{
-		"ok":      true,
-		"pdf":     hasOffice,
-		"active":  st.Active,
-		"shardMB": float64(st.ShardBytes) / (1 << 20),
-		"usedMB":  float64(st.UsedBytes) / (1 << 20),
-		"limitMB": float64(st.LimitBytes) / (1 << 20),
-		"quotaMB": float64(st.QuotaBytes) / (1 << 20),
-		"shards":  st.Shards,
-		"sealed":  st.Sealed,
-		"pending": st.Pending,
-		"files":   s.app.Files(),
+		"ok":         true,
+		"pdf":        hasOffice,
+		"active":     st.Active,
+		"shardMB":    float64(st.ShardBytes) / (1 << 20),
+		"usedMB":     float64(st.UsedBytes) / (1 << 20),
+		"limitMB":    float64(st.LimitBytes) / (1 << 20),
+		"quotaMB":    float64(st.QuotaBytes) / (1 << 20),
+		"baselineMB": float64(st.Baseline) / (1 << 20),
+		"shards":     st.Shards,
+		"sealed":     st.Sealed,
+		"pending":    st.Pending,
+		"files":      s.app.Files(),
 	})
 }
 

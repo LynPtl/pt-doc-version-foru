@@ -141,8 +141,16 @@ function toast(msg, isErr) {
 async function loadStatus() {
   const s = await api("/api/status");
   const fmt = (mb) => mb >= 1024 ? (mb / 1024).toFixed(2).replace(/\.00$/, "") + " GB" : mb.toFixed(1) + " MB";
-  document.getElementById("usage").textContent =
-    `账号已用 ${fmt(s.usedMB)} / ${fmt(s.quotaMB)} · 当前仓 ${fmt(s.shardMB)} / ${fmt(s.limitMB)}`;
+  const mine = s.usedMB - (s.baselineMB || 0);
+  let usage = `我方仓库 ${fmt(mine)} / 配额 ${fmt(s.quotaMB)} · 当前仓 ${fmt(s.shardMB)} / ${fmt(s.limitMB)}`;
+  if (s.baselineMB > 0) {
+    usage += ` · 账号合计约 ${fmt(s.usedMB)}`;
+  } else {
+    usage += " · 其它仓库未登记";
+  }
+  const el = document.getElementById("usage");
+  el.textContent = usage;
+  el.title = "Gitee 不提供账号容量接口。我方仓库为实时测量；其它仓库的占用可用 docvault usage --set-used-mb 登记一次。";
   capPDF = !!s.pdf;
   return s;
 }

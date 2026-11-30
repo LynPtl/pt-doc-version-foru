@@ -154,7 +154,7 @@ func TestStorageStatusText(t *testing.T) {
 	s, _ := newServer(t)
 	res := run(t, s, call("storage_status", map[string]any{}))
 	text := res[0].Result.Content[0].Text
-	if !strings.Contains(text, "账号已用") || !strings.Contains(text, "状态") {
+	if !strings.Contains(text, "我方仓库") || !strings.Contains(text, "状态") {
 		t.Fatalf("unexpected status: %q", text)
 	}
 }

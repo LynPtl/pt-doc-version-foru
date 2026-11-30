@@ -306,8 +306,14 @@ func (s *Server) call(name string, args map[string]any) (string, error) {
 			}
 		}
 		var b strings.Builder
-		fmt.Fprintf(&b, "账号已用 %.1f MB / %.1f MB（%.0f%%），共 %d 个仓库（已封存 %d 个）\n",
-			mb(st.UsedBytes), mb(st.QuotaBytes), ratioPercent(st.UsedBytes, st.QuotaBytes), st.Shards, st.Sealed)
+		fmt.Fprintf(&b, "我方仓库 %.1f MB / 配额 %.1f MB，共 %d 个（已封存 %d 个）\n",
+			mb(st.UsedBytes-st.Baseline), mb(st.QuotaBytes), st.Shards, st.Sealed)
+		if st.Baseline > 0 {
+			fmt.Fprintf(&b, "已登记其它仓库 %.1f MB，账号合计约 %.1f MB（%.0f%%）\n",
+				mb(st.Baseline), mb(st.UsedBytes), ratioPercent(st.UsedBytes, st.QuotaBytes))
+		} else {
+			b.WriteString("其它仓库未登记（Gitee 无容量接口；用户可运行 docvault usage --set-used-mb 登记）\n")
+		}
 		fmt.Fprintf(&b, "当前写入仓 %s：%.1f MB / %.1f MB（写满自动封存并开下一个）\n",
 			st.Active, mb(st.ShardBytes), mb(st.LimitBytes))
 		fmt.Fprintf(&b, "状态：%s\n", state)
