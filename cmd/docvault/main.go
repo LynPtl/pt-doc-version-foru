@@ -9,12 +9,15 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
+	"runtime"
 	"strings"
 	"text/tabwriter"
 
 	"path/filepath"
 
 	"pt-doc-version-foru/internal/mcp"
+	"pt-doc-version-foru/internal/ui"
 
 	"pt-doc-version-foru/internal/app"
 	"pt-doc-version-foru/internal/remote"
@@ -54,6 +57,8 @@ func main() {
 		err = cmdMCP(os.Args[2:])
 	case "config":
 		err = cmdConfig(os.Args[2:])
+	case "ui":
+		err = cmdUI(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -80,6 +85,7 @@ func usage() {
   docvault status
   docvault sync
   docvault mcp          （给 agent 调用的 stdio 服务）
+  docvault ui [--port 8787] [--open]   （本机页面：文件、时间线、回滚）
   docvault config       （打印 MCP 客户端配置片段）
 
 工作目录默认取环境变量 DOCVAULT_ROOT，未设置则用当前目录。
@@ -292,6 +298,43 @@ func cmdMCP(args []string) error {
 		return err
 	}
 	return mcp.Serve(a, os.Stdin, os.Stdout)
+}
+
+func cmdUI(args []string) error {
+	_, opts := splitArgs(args)
+	port := 8787
+	if v, ok := opts["port"]; ok {
+		port = ui.ParsePort(v)
+	}
+	a, err := app.Open(root())
+	if err != nil {
+		return err
+	}
+	s := ui.New(a)
+	url, stop, err := s.Listen(port)
+	if err != nil {
+		return err
+	}
+	defer stop()
+	fmt.Println("已启动：" + url)
+	fmt.Println("按 Ctrl+C 退出")
+	if _, ok := opts["open"]; ok {
+		openBrowser(url)
+	}
+	select {}
+}
+
+func openBrowser(url string) {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+	case "darwin":
+		cmd = exec.Command("open", url)
+	default:
+		cmd = exec.Command("xdg-open", url)
+	}
+	_ = cmd.Start()
 }
 
 func cmdConfig(args []string) error {
