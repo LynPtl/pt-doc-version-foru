@@ -42,7 +42,7 @@ agent 会依次问，**接了 Gitee 就只问两个问题**：
 如果用户主动报了名字/邮箱，则优先用用户给的。
 
 配置过程中工作目录还没初始化也没关系：`docvault mcp` 会以「引导模式」启动，
-只暴露 `get_started` / `configure` 两个工具，配置完立刻解锁另外 10 个。
+只暴露 `get_started` / `configure` 两个工具，配置完立刻解锁另外 11 个（含「打开存档页面」）。
 随时说「现在配置到哪了」可以让 agent 重新读状态；说得不清楚时它会重问，不会替你编名字。
 
 ## 想先试一下？
@@ -212,7 +212,7 @@ internal/diff     段落级差异（删+加合并为修改）
 internal/note     规则说明 + OpenAI 兼容客户端
 internal/remote   Gitee OpenAPI 建仓
 internal/app      分片、容量、版本线、归档、锁
-internal/mcp      stdio JSON-RPC，10 个工具
+internal/mcp      stdio JSON-RPC，11 个工具
 internal/ui       本机页面
 ```
 

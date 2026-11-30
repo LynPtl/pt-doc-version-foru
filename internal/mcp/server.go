@@ -202,3 +202,40 @@ func ServeLazy(root string, in io.Reader, out io.Writer) error {
 func defaultAPI(user, token string) giteeAPI {
 	return remote.NewGitee(user, token)
 }
+
+// openUI 启动（或复用）本机页面并尝试打开浏览器。
+func (s *Server) openUI(port int) (string, error) {
+	s.mu.Lock()
+	if s.uiURL != "" {
+		url := s.uiURL
+		s.mu.Unlock()
+		openBrowser(url)
+		return url, nil
+	}
+	s.mu.Unlock()
+
+	srv := ui.New(s.app)
+	url, stop, err := srv.Listen(port)
+	if err != nil {
+		return "", fmt.Errorf("启动页面失败（端口 %d 可能被占用）：%w", port, err)
+	}
+	s.mu.Lock()
+	s.uiURL, s.uiStop = url, stop
+	s.mu.Unlock()
+	openBrowser(url)
+	return url, nil
+}
+
+// openBrowser 可在测试中替换。
+var openBrowser = func(url string) {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+	case "darwin":
+		cmd = exec.Command("open", url)
+	default:
+		cmd = exec.Command("xdg-open", url)
+	}
+	_ = cmd.Start()
+}

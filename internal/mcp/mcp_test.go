@@ -79,7 +79,7 @@ func TestInitializeAndListTools(t *testing.T) {
 	if res[0].Result.ProtocolVersion == "" {
 		t.Fatal("missing protocolVersion")
 	}
-	if len(res[1].Result.Tools) != 10 {
+	if len(res[1].Result.Tools) != 11 {
 		t.Fatalf("want 10 tools, got %d", len(res[1].Result.Tools))
 	}
 }
@@ -156,5 +156,30 @@ func TestStorageStatusText(t *testing.T) {
 	text := res[0].Result.Content[0].Text
 	if !strings.Contains(text, "全账号已用") || !strings.Contains(text, "状态") {
 		t.Fatalf("unexpected status: %q", text)
+	}
+}
+
+func TestOpenUIReturnsLocalURL(t *testing.T) {
+	s, root := newServer(t)
+	os.WriteFile(filepath.Join(root, "a.txt"), []byte("x"), 0o644)
+
+	old := openBrowser
+	openBrowser = func(string) {}
+	defer func() { openBrowser = old }()
+
+	res := run(t, s, call("open_ui", map[string]any{"port": 0}))
+	if res[0].Result.IsError {
+		t.Fatalf("open_ui failed: %s", res[0].Result.Content[0].Text)
+	}
+	text := res[0].Result.Content[0].Text
+	if !strings.Contains(text, "http://127.0.0.1:") || !strings.Contains(text, "?k=") {
+		t.Fatalf("unexpected url: %q", text)
+	}
+
+	s.mu.Lock()
+	stop := s.uiStop
+	s.mu.Unlock()
+	if stop != nil {
+		stop()
 	}
 }

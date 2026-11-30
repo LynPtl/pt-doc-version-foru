@@ -301,7 +301,7 @@ repo: docs-011
 
 ### FR-11 MCP 工具契约
 
-只暴露 10 个工具。**工具描述中不得出现 branch / commit / merge / rebase / clone / shard 等词。**
+只暴露 11 个工具。**工具描述中不得出现 branch / commit / merge / rebase / clone / shard 等词。**
 
 | 工具 | 参数 | 返回 |
 |---|---|---|
