@@ -483,19 +483,19 @@ func (a *App) Restore(path, version string) (store.Version, error) {
 	}
 	p := rp[0]
 
-	src, ok := a.repoWith(p, version)
+	src, full, ok := a.repoWith(p, version)
 	if !ok {
 		return store.Version{}, store.ErrNotFound
 	}
-	content, err := src.FileAt(version, p)
+	content, err := src.FileAt(full, p)
 	if err != nil {
 		return store.Version{}, err
 	}
-	full := filepath.Join(a.root, filepath.FromSlash(p))
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+	out := filepath.Join(a.root, filepath.FromSlash(p))
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return store.Version{}, err
 	}
-	if err := os.WriteFile(full, content, 0o644); err != nil {
+	if err := os.WriteFile(out, content, 0o644); err != nil {
 		return store.Version{}, err
 	}
 
@@ -503,10 +503,10 @@ func (a *App) Restore(path, version string) (store.Version, error) {
 	carriedFrom := ""
 	for _, sh := range a.st.Shards {
 		if sh.Name == src.Name() && sh.Sealed {
-			carriedFrom = src.Name() + "@" + short(version)
+			carriedFrom = src.Name() + "@" + short(full)
 		}
 	}
-	v, err := a.repos[a.st.Active].CheckinWith([]string{p}, "恢复到 "+short(version)+" 的版本", ids, "restore", carriedFrom)
+	v, err := a.repos[a.st.Active].CheckinWith([]string{p}, "恢复到 "+short(full)+" 的版本", ids, "restore", carriedFrom)
 	if err != nil {
 		return store.Version{}, err
 	}
@@ -699,8 +699,8 @@ func (a *App) sourceOf(p string) (string, string) {
 	return r.Name(), vs[0].Hash
 }
 
-// repoWith 找到持有某个版本的仓。
-func (a *App) repoWith(p, version string) (*store.Repo, bool) {
+// repoWith 找到持有某个版本的仓，并返回完整 hash（允许只给前几位）。
+func (a *App) repoWith(p, version string) (*store.Repo, string, bool) {
 	for _, sh := range a.st.Shards {
 		r := a.repos[sh.Name]
 		if r == nil {
@@ -711,12 +711,12 @@ func (a *App) repoWith(p, version string) (*store.Repo, bool) {
 			continue
 		}
 		for _, v := range vs {
-			if v.Hash == version {
-				return r, true
+			if v.Hash == version || (len(version) >= 4 && strings.HasPrefix(v.Hash, version)) {
+				return r, v.Hash, true
 			}
 		}
 	}
-	return nil, false
+	return nil, "", false
 }
 
 func (a *App) allDocs() ([]msg.Doc, error) {

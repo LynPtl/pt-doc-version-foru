@@ -107,3 +107,22 @@ func newID() string {
 	s := hex.EncodeToString(b[:])
 	return s[0:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20] + "-" + s[20:32]
 }
+
+// Lookup 只查询不生成，用于列目录时判断文件是否已被登记。
+func (ix *Index) Lookup(path string) (string, bool) {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	id, ok := ix.m[path]
+	return id, ok
+}
+
+// All 返回映射的副本，用于导出清单。
+func (ix *Index) All() map[string]string {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	out := make(map[string]string, len(ix.m))
+	for k, v := range ix.m {
+		out[k] = v
+	}
+	return out
+}
