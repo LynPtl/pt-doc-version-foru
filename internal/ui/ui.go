@@ -75,6 +75,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/docs", s.guard(s.handleDocs))
 	mux.HandleFunc("/api/versions", s.guard(s.handleVersions))
 	mux.HandleFunc("/api/lines", s.guard(s.handleLines))
+	mux.HandleFunc("/api/preview", s.guard(s.handlePreview))
+	mux.HandleFunc("/api/download", s.guard(s.handleDownload))
+	mux.HandleFunc("/api/diff", s.guard(s.handleDiffVersions))
 	mux.HandleFunc("/api/checkin", s.guard(s.handleCheckin))
 	mux.HandleFunc("/api/restore", s.guard(s.handleRestore))
 	mux.HandleFunc("/api/import", s.guard(s.handleImport))
@@ -180,6 +183,61 @@ func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request) {
 		out = append(out, item{Hash: v.Hash, Time: v.Time.Format("2006-01-02 15:04"), Note: v.Note, Repo: v.Repo, Short: short})
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "versions": out})
+}
+
+func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
+	pv, err := s.app.Preview(r.URL.Query().Get("path"), r.URL.Query().Get("version"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "preview": pv})
+}
+
+func (s *Server) handleDiffVersions(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	changes, err := s.app.DiffVersions(q.Get("path"), q.Get("a"), q.Get("b"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "changes": changes})
+}
+
+func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	path := q.Get("path")
+	version := q.Get("version")
+	content, err := s.app.VersionBytes(path, version)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	short := version
+	if len(short) > 7 {
+		short = short[:7]
+	}
+	ext := filepath.Ext(path)
+	base := strings.TrimSuffix(filepath.Base(path), ext)
+	name := fmt.Sprintf("%s-v%s%s", base, short, ext)
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q; filename*=UTF-8''%s",
+		asciiName(base)+"-v"+short+ext, url.PathEscape(name)))
+	w.Write(content)
+}
+
+func asciiName(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r < 128 {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "document"
+	}
+	return b.String()
 }
 
 func (s *Server) handleLines(w http.ResponseWriter, r *http.Request) {

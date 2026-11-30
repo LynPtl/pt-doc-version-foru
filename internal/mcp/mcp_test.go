@@ -79,7 +79,7 @@ func TestInitializeAndListTools(t *testing.T) {
 	if res[0].Result.ProtocolVersion == "" {
 		t.Fatal("missing protocolVersion")
 	}
-	if len(res[1].Result.Tools) != 11 {
+	if len(res[1].Result.Tools) != 12 {
 		t.Fatalf("want 10 tools, got %d", len(res[1].Result.Tools))
 	}
 }

@@ -50,6 +50,8 @@
   .toast.show { display: block; }
   .toast.err { color: var(--danger); }
   .hint { color: var(--muted); font-size: 12px; padding: 0 20px 12px; }
+  .para { padding: 6px 20px 30px; line-height: 1.8; }
+  .para p { margin: 0 0 10px; }
 </style>
 </head>
 <body>
@@ -174,12 +176,19 @@ async function selectFile(path) {
     box.innerHTML += '<div class="empty">还没有版本记录。</div>';
     return;
   }
-  for (const v of versions) {
+  versions.forEach((v, i) => {
+    const prev = versions[i + 1];
     const el = document.createElement("div");
     el.className = "ver";
     el.innerHTML = `<span class="time">${esc(v.time)}</span>
       <span class="note">${esc(v.note || "（无说明）")}</span>
       <span class="tag">${esc(v.short)}</span>`;
+
+    const view = document.createElement("button");
+    view.textContent = "查看";
+    view.onclick = () => showPreview(path, v, prev && prev.hash);
+    el.appendChild(view);
+
     const btn = document.createElement("button");
     btn.textContent = "回到这版";
     btn.onclick = async () => {
@@ -192,7 +201,72 @@ async function selectFile(path) {
     };
     el.appendChild(btn);
     box.appendChild(el);
+  });
+}
+
+async function showPreview(path, v, prevHash) {
+  const box = document.getElementById("detail");
+  let pv;
+  try {
+    const r = await api("/api/preview?path=" + encodeURIComponent(path) + "&version=" + encodeURIComponent(v.hash));
+    pv = r.preview;
+  } catch (e) { toast(e.message, true); return; }
+
+  const kb = (pv.size / 1024).toFixed(0);
+  let body;
+  if (pv.unsupported) {
+    body = '<div class="hint">这类文件只能下载后用 Word 打开，页面无法显示内容。</div>';
+  } else {
+    body = '<div class="para">' + pv.paragraphs.map(p => `<p>${esc(p)}</p>`).join("") + "</div>";
+    if (pv.truncated) body += '<div class="hint">内容较长，只显示前 300 段。</div>';
   }
+
+  box.innerHTML = `<h2>${esc(path)} · ${esc(v.time)}</h2>
+    <div class="hint">${esc(v.note || "（无说明）")} · ${kb} KB · ${esc(v.short)}</div>
+    <div class="bar">
+      <button id="dl" class="primary">下载这一版</button>
+      ${prevHash ? '<button id="diff-prev">与上一版对比</button>' : ""}
+      <button id="back">返回历史</button>
+    </div>
+    ${body}`;
+
+  document.getElementById("dl").onclick = () => {
+    location.href = "/api/download?k=" + encodeURIComponent(key) +
+      "&path=" + encodeURIComponent(path) + "&version=" + encodeURIComponent(v.hash);
+  };
+  document.getElementById("back").onclick = () => selectFile(path);
+  if (prevHash) {
+    document.getElementById("diff-prev").onclick = () => showVersionDiff(path, prevHash, v.hash);
+  }
+}
+
+async function showVersionDiff(path, a, b) {
+  const box = document.getElementById("detail");
+  let changes;
+  try {
+    const r = await api("/api/diff?path=" + encodeURIComponent(path) +
+      "&a=" + encodeURIComponent(a) + "&b=" + encodeURIComponent(b));
+    changes = r.changes;
+  } catch (e) { toast(e.message, true); return; }
+
+  const label = { add: "新增", remove: "删除", modify: "修改" };
+  box.innerHTML = `<h2>${esc(path)} · 这一版改了什么</h2>
+    <div class="hint">对比的是上一个版本。回滚请用「回到这版」。</div>`;
+  if (!changes.length) {
+    box.innerHTML += '<div class="empty">两版内容相同。</div>';
+  }
+  for (const c of changes) {
+    const el = document.createElement("div");
+    el.className = "ver";
+    const text = c.kind === "remove" ? c.old : (c.kind === "modify" ? `${c.old} → ${c.new}` : c.new);
+    el.innerHTML = `<span class="time">${label[c.kind] || c.kind}</span><span class="note">${esc(text)}</span>`;
+    box.appendChild(el);
+  }
+  const back = document.createElement("button");
+  back.textContent = "← 返回历史";
+  back.style.margin = "14px 20px";
+  back.onclick = () => selectFile(path);
+  box.appendChild(back);
 }
 
 async function showLines(path) {

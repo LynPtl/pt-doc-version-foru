@@ -76,7 +76,7 @@ func TestConfigureUnlocksFullTools(t *testing.T) {
 
 	// 解锁后应看到全部 10 个业务工具
 	res = run(t, s, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
-	if len(res[0].Result.Tools) != 11 {
+	if len(res[0].Result.Tools) != 12 {
 		t.Fatalf("want 10 tools after configure, got %d", len(res[0].Result.Tools))
 	}
 

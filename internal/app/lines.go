@@ -31,8 +31,8 @@ type Line struct {
 
 // Classified 是三方对比里的一段。
 type Classified struct {
-	Kind string // only_a / only_b / both
-	Text string
+	Kind string `json:"kind"` // only_a / only_b / both
+	Text string `json:"text"`
 }
 
 // ImportParallel 把外部稿导入为一条版本线。

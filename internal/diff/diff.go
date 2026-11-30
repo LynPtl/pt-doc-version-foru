@@ -4,7 +4,6 @@
 // 语义单位，也是文员能理解的粒度（"第 3 段改了"）。
 package diff
 
-
 // Kind 是变更类型。
 type Kind string
 
@@ -16,11 +15,11 @@ const (
 
 // Change 是一条段落变更。
 type Change struct {
-	Kind     Kind
-	Old      string
-	New      string
-	OldIndex int
-	NewIndex int
+	Kind     Kind   `json:"kind"`
+	Old      string `json:"old"`
+	New      string `json:"new"`
+	OldIndex int    `json:"oldIndex"`
+	NewIndex int    `json:"newIndex"`
 }
 
 // Paragraphs 返回把 old 变成 new 所需要的变更。
@@ -161,4 +160,3 @@ func Summary(changes []Change) (added, removed, modified int) {
 	}
 	return
 }
-

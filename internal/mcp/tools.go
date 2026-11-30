@@ -91,6 +91,15 @@ func tools() []map[string]any {
 			}, "path", "line", "final_file"),
 		},
 		{
+			"name":        "preview_version",
+			"description": "只读查看某个历史版本的内容：不改文件、不产生新版本。用户说「看看上周那版」时用。",
+			"inputSchema": schema(map[string]any{
+				"path":           str("文件路径"),
+				"version":        str("版本号，可只写前 7 位"),
+				"max_paragraphs": map[string]any{"type": "number", "description": "最多返回多少段，默认 50"},
+			}, "path", "version"),
+		},
+		{
 			"name":        "open_ui",
 			"description": "打开本机页面：文件列表、版本时间线、回滚、并行稿对比。用户说「打开存档页面」时用。",
 			"inputSchema": schema(map[string]any{"port": map[string]any{"type": "number", "description": "端口，默认 8787"}}),
@@ -244,6 +253,31 @@ func (s *Server) call(name string, args map[string]any) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("已汇合：%s → 第 %s 版，分叉历史保留了。", v.Docs[0].Path, short(v.Hash)), nil
+
+	case "preview_version":
+		pv, err := a.Preview(argStr(args, "path"), argStr(args, "version"))
+		if err != nil {
+			return "", err
+		}
+		if pv.Unsupported {
+			return fmt.Sprintf("%s（%s，%.1f KB）\n这类文件页面无法显示内容，只能下载后用 Word 打开。",
+				pv.Path, pv.Time.Format("2006-01-02 15:04"), float64(pv.Size)/1024), nil
+		}
+		limit := 50
+		if v, ok := args["max_paragraphs"].(float64); ok && v > 0 {
+			limit = int(v)
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "%s · 第 %s 版（%s）\n说明：%s\n\n", pv.Path, short(pv.Version), pv.Time.Format("2006-01-02 15:04"), pv.Note)
+		for i, p := range pv.Paragraphs {
+			if i >= limit {
+				fmt.Fprintf(&b, "……（还有 %d 段，需要的话提高 max_paragraphs）\n", len(pv.Paragraphs)-limit)
+				break
+			}
+			fmt.Fprintf(&b, "%d. %s\n", i+1, p)
+		}
+		b.WriteString("\n这只是预览，文件没有被改动；要恢复请用 restore。")
+		return b.String(), nil
 
 	case "open_ui":
 		port := 8787
