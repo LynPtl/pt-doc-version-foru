@@ -105,7 +105,7 @@ func usage() {
   docvault usage [--set-used-mb 数字]   （看容量；登记账号里其它仓库的占用）
   docvault sync
   docvault mcp          （给 agent 调用的 stdio 服务）
-  docvault ui [--port 8787] [--open]   （本机页面：文件、时间线、回滚）
+  docvault ui [--port 8787] [--no-open]   （本机页面：文件、时间线、回滚；默认自动打开浏览器）
   docvault archive <导出目录>          （导出全部历史，自包含）
   docvault install [--workspace 目录] [--dry-run] [--list]   （自动写 MCP 配置）
   docvault sandbox [--dir 目录]        （建一个可丢弃的演练环境）
@@ -396,7 +396,7 @@ func cmdUI(args []string) error {
 	defer stop()
 	fmt.Println("已启动：" + url)
 	fmt.Println("按 Ctrl+C 退出")
-	if _, ok := opts["open"]; ok {
+	if _, ok := opts["no-open"]; !ok {
 		openBrowser(url)
 	}
 	select {}

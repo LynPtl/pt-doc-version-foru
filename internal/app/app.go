@@ -2,6 +2,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -565,6 +566,11 @@ func (a *App) Restore(path, version string) (store.Version, error) {
 		return store.Version{}, err
 	}
 	out := filepath.Join(a.root, filepath.FromSlash(p))
+	// 回滚会直接覆盖工作区里的文件。这里先检查有没有还没存档的改动，
+	// 有就先替她存一版——否则这些改动会被静默丢掉，而且无法找回。
+	if err := a.saveUnsavedBeforeRestore(p, out); err != nil {
+		return store.Version{}, err
+	}
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return store.Version{}, err
 	}
@@ -587,6 +593,22 @@ func (a *App) Restore(path, version string) (store.Version, error) {
 		return store.Version{}, err
 	}
 	return v, a.afterWrite()
+}
+
+// saveUnsavedBeforeRestore 在覆盖文件之前，把它当前的内容存成一版。
+// 调用方必须已经持有写锁（Restore 持有），所以这里走不加锁的 checkinResolved。
+func (a *App) saveUnsavedBeforeRestore(p, out string) error {
+	cur, err := os.ReadFile(out)
+	if err != nil {
+		return nil // 文件不在或读不到，没有可丢的内容
+	}
+	if head, herr := a.repos[a.st.Active].FileAt("HEAD", p); herr == nil && bytes.Equal(cur, head) {
+		return nil // 和已存档的完全一致
+	}
+	if _, err := a.checkinResolved([]string{p}, "回滚前自动存档（未存档的修改）"); err != nil && !errors.Is(err, store.ErrNoChange) {
+		return fmt.Errorf("回滚已取消：当前的修改没能先存下来（%v）。文件没有被改动", err)
+	}
+	return nil
 }
 
 // Sync 把尚未推送的分片仓推到远端。

@@ -266,7 +266,8 @@ async function selectFile(path) {
     const btn = document.createElement("button");
     btn.textContent = "回到这版";
     btn.onclick = async () => {
-      if (!confirm(`确定回到 ${v.time} 的版本吗？`)) return;
+      const what = v.note ? `「${v.note}」` : "（这一版没有说明）";
+      if (!confirm(`回到 ${v.time} 这一版？\n\n这一版：${what}\n\n如果文件里现在有还没存档的修改，会先自动存一版，不会丢。`)) return;
       try {
         await api("/api/restore", { path, version: v.hash });
         toast("已恢复，历史保留");

@@ -4,6 +4,7 @@ import (
 	mrand "math/rand/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/go-git/go-git/v5"
@@ -283,5 +284,80 @@ func TestSetBaselinePersistsAndCounts(t *testing.T) {
 	}
 	if got := st.UsedBytes - st.Baseline; got != mine {
 		t.Fatalf("our repos = %d, want %d", got, mine)
+	}
+}
+
+// 回滚会覆盖工作区文件；没存档的修改必须先自动存一版，否则会被静默丢掉。
+func TestRestoreKeepsUnsavedEditsAsVersion(t *testing.T) {
+	a, root := newApp(t, Options{})
+
+	put(t, root, "合同.docx", "第一版")
+	v1, err := a.Checkin([]string{"合同.docx"}, "第一版")
+	if err != nil {
+		t.Fatalf("checkin: %v", err)
+	}
+	put(t, root, "合同.docx", "第二版")
+	if _, err := a.Checkin([]string{"合同.docx"}, "第二版"); err != nil {
+		t.Fatalf("checkin: %v", err)
+	}
+
+	// 这一段还留在文件里，没存档。
+	put(t, root, "合同.docx", "还没存的第三版")
+
+	if _, err := a.Restore("合同.docx", v1[0].Hash); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, "合同.docx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "第一版" {
+		t.Fatalf("回滚后内容是 %q，想要第一版", got)
+	}
+
+	vs, err := a.Log("合同.docx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notes []string
+	saved := false
+	for _, v := range vs {
+		notes = append(notes, v.Note)
+		if strings.Contains(v.Note, "回滚前自动存档") {
+			saved = true
+		}
+	}
+	if !saved {
+		t.Fatalf("未存档的修改没被存下来，历史：%v", notes)
+	}
+}
+
+// 文件本来就和已存档的一致时，回滚不该多出一条记录。
+func TestRestoreSkipsAutosaveWhenClean(t *testing.T) {
+	a, root := newApp(t, Options{})
+
+	put(t, root, "a.txt", "v1")
+	v1, err := a.Checkin([]string{"a.txt"}, "第一版")
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, root, "a.txt", "v2")
+	if _, err := a.Checkin([]string{"a.txt"}, "第二版"); err != nil {
+		t.Fatal(err)
+	}
+
+	before, err := a.Log("a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Restore("a.txt", v1[0].Hash); err != nil {
+		t.Fatal(err)
+	}
+	after, err := a.Log("a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before)+1 {
+		t.Fatalf("干净文件回滚应只多 1 条（回滚本身），实际 %d → %d", len(before), len(after))
 	}
 }
