@@ -5,6 +5,16 @@
 没有服务端、没有对象存储、没有数据库。历史存在客户自己的 Gitee 私有仓库里，
 本机只有一个 exe。
 
+## 下载使用（不用 clone）
+
+打开 [Releases](https://github.com/LynPtl/pt-doc-version-foru/releases) 下载
+`docvault-windows-x64.zip`，解压后双击 **「安装.bat」**。
+
+包里已经带好 exe、安装/卸载脚本和手册：不需要 Go，不需要 git，不需要命令行。
+校验包完整性可以对比 Release 里的 `SHA256SUMS.txt`。
+
+只有改代码才需要 clone 这个仓库。
+
 ## 它能做什么
 
 | 能力 | 说明 |
