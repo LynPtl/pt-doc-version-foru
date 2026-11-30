@@ -14,6 +14,8 @@ import (
 	"pt-doc-version-foru/internal/render"
 	"testing"
 
+	"github.com/go-git/go-git/v5"
+
 	"pt-doc-version-foru/internal/app"
 )
 

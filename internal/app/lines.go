@@ -96,7 +96,12 @@ func (a *App) ImportParallelBytes(path string, content []byte, sourceName, baseV
 	if err := a.idx.Save(a.indexPath()); err != nil {
 		return store.Version{}, err
 	}
-	return active.VersionByHash(h)
+	// 导入/汇合同样要推送：否则提交只存在本地，界面上看不出异常。
+	if err := a.afterWrite(); err != nil {
+		return store.Version{}, err
+	}
+	v, err := active.VersionByHash(h)
+	return v, err
 }
 
 // ListLines 列出版本线，并标注是否已合回主线。
@@ -269,6 +274,9 @@ func (a *App) MergeLineBytes(path, line string, content []byte, sourceName, note
 	}
 	// 汇合后把最终稿写回工作目录，保持"文件和主线一致"
 	if err := os.WriteFile(filepath.Join(a.root, filepath.FromSlash(p)), content, 0o644); err != nil {
+		return store.Version{}, err
+	}
+	if err := a.afterWrite(); err != nil {
 		return store.Version{}, err
 	}
 	return active.VersionByHash(h)

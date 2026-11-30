@@ -82,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/download", s.guard(s.handleDownload))
 	mux.HandleFunc("/api/render", s.guard(s.handleRender))
 	mux.HandleFunc("/api/pdf", s.guard(s.handlePDF))
+	mux.HandleFunc("/api/sync", s.guard(s.handleSync))
 	mux.HandleFunc("/api/diff", s.guard(s.handleDiffVersions))
 	mux.HandleFunc("/api/checkin", s.guard(s.handleCheckin))
 	mux.HandleFunc("/api/restore", s.guard(s.handleRestore))
@@ -210,6 +211,14 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "preview": pv})
+}
+
+func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
+	if err := s.app.Sync(); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "pending": s.app.Status().Pending})
 }
 
 func (s *Server) handlePDF(w http.ResponseWriter, r *http.Request) {

@@ -90,6 +90,7 @@
   <span class="meta" id="dirty"></span>
   <span class="spacer"></span>
   <button id="save-all" class="primary">存档全部改动</button>
+  <button id="sync-btn" title="把还没上传的版本推到 Gitee" style="display:none">上传未同步</button>
   <button id="refresh">刷新</button>
 </header>
 
@@ -153,6 +154,8 @@ async function loadStatus() {
       "统计时间 " + new Date(s.measuredAt * 1000).toLocaleString()
     : "尚未测量账号占用；接上 Gitee 后会自动统计。";
   capPDF = !!s.pdf;
+  const syncBtn = document.getElementById("sync-btn");
+  if (syncBtn) syncBtn.style.display = s.pending ? "" : "none";
   return s;
 }
 
@@ -429,11 +432,24 @@ async function refresh() {
 }
 
 document.getElementById("refresh").onclick = refresh;
+async function syncNow() {
+  try {
+    await api("/api/sync", {});
+    toast("已上传到 Gitee");
+    await refresh();
+  } catch (e) { toast(e.message, true); }
+}
+document.getElementById("sync-btn").onclick = syncNow;
+
 document.getElementById("save-all").onclick = async () => {
   try {
     const { docs } = await api("/api/docs?changed=1");
     const paths = docs.filter(d => d.changed).map(d => d.path);
-    if (!paths.length) { toast("没有需要存档的改动"); return; }
+    if (!paths.length) {
+      // 没有新改动，但可能有没上传的提交：顺手推一次
+      await syncNow();
+      return;
+    }
     const r = await api("/api/checkin", { paths });
     toast(r.saved.join("；"));
     await refresh();
