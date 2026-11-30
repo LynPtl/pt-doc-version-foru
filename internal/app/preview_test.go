@@ -1,0 +1,115 @@
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestPreviewDoesNotTouchWorktree(t *testing.T) {
+	a, root := newApp(t, Options{})
+	put(t, root, "a.txt", "第一版内容")
+	vs, err := a.Checkin([]string{"a.txt"}, "第一版")
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, root, "a.txt", "第二版内容")
+	if _, err := a.Checkin([]string{"a.txt"}, "第二版"); err != nil {
+		t.Fatal(err)
+	}
+
+	pv, err := a.Preview("a.txt", vs[0].Hash)
+	if err != nil {
+		t.Fatalf("Preview: %v", err)
+	}
+	if len(pv.Paragraphs) != 1 || pv.Paragraphs[0] != "第一版内容" {
+		t.Fatalf("preview = %+v", pv)
+	}
+	if pv.Note != "第一版" || pv.Size == 0 {
+		t.Fatalf("metadata missing: %+v", pv)
+	}
+
+	// 工作区仍是第二版，且没有产生新提交
+	b, _ := os.ReadFile(filepath.Join(root, "a.txt"))
+	if string(b) != "第二版内容" {
+		t.Fatalf("worktree changed: %q", b)
+	}
+	log, _ := a.Log("a.txt")
+	if len(log) != 2 {
+		t.Fatalf("preview must not create a version, got %d", len(log))
+	}
+}
+
+func TestPreviewAcceptsShortHash(t *testing.T) {
+	a, root := newApp(t, Options{})
+	put(t, root, "a.txt", "内容")
+	vs, _ := a.Checkin([]string{"a.txt"}, "初次")
+
+	pv, err := a.Preview("a.txt", vs[0].Hash[:7])
+	if err != nil {
+		t.Fatalf("Preview with short hash: %v", err)
+	}
+	if pv.Version != vs[0].Hash {
+		t.Fatalf("version not resolved: %q vs %q", pv.Version, vs[0].Hash)
+	}
+}
+
+func TestPreviewUnsupportedType(t *testing.T) {
+	a, root := newApp(t, Options{})
+	put(t, root, "scan.pdf", "%PDF-1.7")
+	vs, _ := a.Checkin([]string{"scan.pdf"}, "扫描件")
+
+	pv, err := a.Preview("scan.pdf", vs[0].Hash)
+	if err != nil {
+		t.Fatalf("Preview: %v", err)
+	}
+	if !pv.Unsupported || len(pv.Paragraphs) != 0 || pv.Size == 0 {
+		t.Fatalf("unexpected: %+v", pv)
+	}
+}
+
+func TestSaveVersionWritesOutsideWorkspace(t *testing.T) {
+	a, root := newApp(t, Options{})
+	put(t, root, "a.txt", "旧内容")
+	vs, _ := a.Checkin([]string{"a.txt"}, "旧版")
+
+	dest := filepath.Join(t.TempDir(), "另存", "a-旧版.txt")
+	got, err := a.SaveVersion("a.txt", vs[0].Hash, dest)
+	if err != nil {
+		t.Fatalf("SaveVersion: %v", err)
+	}
+	b, _ := os.ReadFile(got)
+	if string(b) != "旧内容" {
+		t.Fatalf("content = %q", b)
+	}
+}
+
+func TestSaveVersionRefusesInsideWorkspace(t *testing.T) {
+	a, root := newApp(t, Options{})
+	put(t, root, "a.txt", "x")
+	vs, _ := a.Checkin([]string{"a.txt"}, "初版")
+
+	if _, err := a.SaveVersion("a.txt", vs[0].Hash, filepath.Join(root, "副本.txt")); err == nil {
+		t.Fatal("must refuse saving inside the workspace")
+	}
+}
+
+func TestDiffVersions(t *testing.T) {
+	a, root := newApp(t, Options{})
+	put(t, root, "a.txt", "金额为35万元")
+	v1, _ := a.Checkin([]string{"a.txt"}, "初版")
+	put(t, root, "a.txt", "金额为38万元")
+	v2, _ := a.Checkin([]string{"a.txt"}, "改金额")
+
+	changes, err := a.DiffVersions("a.txt", v1[0].Hash, v2[0].Hash)
+	if err != nil {
+		t.Fatalf("DiffVersions: %v", err)
+	}
+	if len(changes) != 1 || changes[0].Kind != "modify" {
+		t.Fatalf("changes = %+v", changes)
+	}
+	if !strings.Contains(changes[0].New, "38") {
+		t.Fatalf("unexpected: %+v", changes[0])
+	}
+}

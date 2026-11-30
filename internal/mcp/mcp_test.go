@@ -213,3 +213,29 @@ func runRaw(t *testing.T, s *Server, msgs ...string) string {
 	}
 	return out.String()
 }
+
+func TestPreviewVersionTool(t *testing.T) {
+	s, root := newServer(t)
+	p := filepath.Join(root, "a.txt")
+	os.WriteFile(p, []byte("金额为35万元"), 0o644)
+	run(t, s, call("checkin", map[string]any{"paths": []string{"a.txt"}}))
+	os.WriteFile(p, []byte("金额为38万元"), 0o644)
+	run(t, s, call("checkin", map[string]any{"paths": []string{"a.txt"}}))
+
+	// 取旧版 hash：list_versions 最新在前，最后一行是旧版
+	res := run(t, s, call("list_versions", map[string]any{"path": "a.txt"}))
+	lines := strings.Split(strings.TrimSpace(res[0].Result.Content[0].Text), "\n")
+	old := regexp.MustCompile(`\b[0-9a-f]{7,40}\b`).FindString(lines[len(lines)-1])
+
+	out := run(t, s, call("preview_version", map[string]any{"path": "a.txt", "version": old}))
+	text := out[0].Result.Content[0].Text
+	if !strings.Contains(text, "35") || !strings.Contains(text, "没有被改动") {
+		t.Fatalf("preview text = %q", text)
+	}
+
+	// 预览不产生新版本
+	res = run(t, s, call("list_versions", map[string]any{"path": "a.txt"}))
+	if n := len(strings.Split(strings.TrimSpace(res[0].Result.Content[0].Text), "\n")); n != 2 {
+		t.Fatalf("preview must not add versions, got %d lines", n)
+	}
+}

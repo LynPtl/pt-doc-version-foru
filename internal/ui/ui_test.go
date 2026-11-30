@@ -178,3 +178,56 @@ func TestImportRejectsWrongExtension(t *testing.T) {
 		t.Fatalf("unhelpful error: %s", rec.Body.String())
 	}
 }
+
+func TestPreviewAndDownloadAndDiff(t *testing.T) {
+	s, root := newUI(t)
+	os.WriteFile(filepath.Join(root, "a.txt"), []byte("金额为35万元"), 0o644)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/checkin?k="+s.Key(), strings.NewReader(`{"paths":["a.txt"]}`)))
+	os.WriteFile(filepath.Join(root, "a.txt"), []byte("金额为38万元"), 0o644)
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/checkin?k="+s.Key(), strings.NewReader(`{"paths":["a.txt"]}`)))
+
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/versions?k="+s.Key()+"&path=a.txt", nil))
+	var vs struct {
+		Versions []struct {
+			Hash string `json:"hash"`
+		} `json:"versions"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &vs)
+	if len(vs.Versions) != 2 {
+		t.Fatalf("versions = %+v", vs)
+	}
+	oldV, newV := vs.Versions[1].Hash, vs.Versions[0].Hash
+
+	// 预览旧版：内容应是旧版，且不动工作区
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/preview?k="+s.Key()+"&path=a.txt&version="+oldV, nil))
+	if !strings.Contains(rec.Body.String(), "35") {
+		t.Fatalf("preview = %s", rec.Body.String())
+	}
+
+	// 下载旧版
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/download?k="+s.Key()+"&path=a.txt&version="+oldV, nil))
+	if rec.Code != 200 || rec.Body.String() != "金额为35万元" {
+		t.Fatalf("download = %d %q", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Header().Get("Content-Disposition"), "attachment") {
+		t.Fatal("missing attachment header")
+	}
+
+	// 两版对比
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/diff?k="+s.Key()+"&path=a.txt&a="+oldV+"&b="+newV, nil))
+	if !strings.Contains(rec.Body.String(), `"kind":"modify"`) {
+		t.Fatalf("diff = %s", rec.Body.String())
+	}
+
+	// 全过程工作区仍是新版
+	b, _ := os.ReadFile(filepath.Join(root, "a.txt"))
+	if string(b) != "金额为38万元" {
+		t.Fatalf("worktree changed: %q", b)
+	}
+}
