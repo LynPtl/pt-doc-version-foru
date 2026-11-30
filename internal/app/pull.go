@@ -141,3 +141,63 @@ func (a *App) maybePull() {
 	a.st.LastPull = time.Now().Unix()
 	_ = a.saveState()
 }
+
+// KeepRemoteFromPull 以远端为准：主线对齐到远端，本地这条提交链存成一条并行稿。
+// 不做自动合并，也不删本地提交——用户在页面上还能看到它，想找回就对比合并。
+func (a *App) KeepRemoteFromPull() ([]string, error) {
+	if unlock, err := a.lock(); err == nil {
+		defer unlock()
+	} else {
+		return nil, err
+	}
+
+	var created []string
+	for _, sh := range a.st.Shards {
+		r := a.repos[sh.Name]
+		if r == nil {
+			continue
+		}
+		url, auth := a.pushTarget(sh.Name)
+		if err := r.FetchRefs(url, auth); err != nil {
+			return created, err
+		}
+		branch := r.CurrentBranch()
+		remote, ok := r.RemoteBranch(branch)
+		if !ok {
+			continue
+		}
+		local, has := r.HeadHash()
+		if !has || local == remote {
+			continue
+		}
+		if anc, err := r.IsAncestor(local, remote); err == nil && anc {
+			continue // 本来就能快进，交给 Pull 处理
+		}
+
+		name := lineName("本机")
+		for i := 2; ; i++ {
+			if _, exists := r.BranchHash(name); !exists {
+				break
+			}
+			name = lineName("本机") + "-" + strconv.Itoa(i)
+		}
+		if err := r.CreateBranch(name, local); err != nil {
+			return created, err
+		}
+		if err := r.SetBranch(branch, remote); err != nil {
+			return created, err
+		}
+		r.SyncIndexToHead()
+		created = append(created, name)
+	}
+
+	if len(created) > 0 {
+		if err := a.mergeIndexFromHistory(); err != nil {
+			return created, err
+		}
+		a.st.Pending = false
+		a.st.PullError = ""
+	}
+	_ = a.saveState()
+	return created, nil
+}

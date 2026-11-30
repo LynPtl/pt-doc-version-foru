@@ -85,6 +85,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/briefs", s.guard(s.handleBriefs))
 	mux.HandleFunc("/api/stamp", s.guard(s.handleStamp))
 	mux.HandleFunc("/api/orphans", s.guard(s.handleOrphans))
+	mux.HandleFunc("/api/resolve-pull", s.guard(s.handleResolvePull))
 	mux.HandleFunc("/api/note", s.guard(s.handleNote))
 	mux.HandleFunc("/api/lines", s.guard(s.handleLines))
 	mux.HandleFunc("/api/preview", s.guard(s.handlePreview))
@@ -213,6 +214,16 @@ func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request) {
 		out = append(out, item{Hash: v.Hash, Time: v.Time.Format("2006-01-02 15:04"), Note: v.Note, Repo: v.Repo, Short: short})
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "versions": out})
+}
+
+// handleResolvePull 以远端为准，把本地这条链留成并行稿。
+func (s *Server) handleResolvePull(w http.ResponseWriter, r *http.Request) {
+	lines, err := s.app.KeepRemoteFromPull()
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "lines": lines})
 }
 
 // handleOrphans 列出「历史里有、工作区里没了」的文件，分页给页面用。

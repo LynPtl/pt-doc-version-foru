@@ -106,6 +106,7 @@ func usage() {
   docvault status
   docvault usage [--set-used-mb 数字]   （看容量；登记账号里其它仓库的占用）
   docvault pull          （从远端取回新提交；只在能快进时前进）
+  docvault pull --keep-local  （冲突时以远端为准，本地这版存成并行稿）
   docvault sync
   docvault mcp          （给 agent 调用的 stdio 服务）
   docvault ui [--port 8787] [--no-open]   （本机页面：文件、时间线、回滚；默认自动打开浏览器）
@@ -447,9 +448,25 @@ func cmdConfig(args []string) error {
 }
 
 func cmdPull(args []string) error {
+	_, opts := splitArgs(args)
 	a, err := app.Open(root())
 	if err != nil {
 		return err
+	}
+	if _, keep := opts["keep-local"]; keep {
+		names, err := a.KeepRemoteFromPull()
+		if err != nil {
+			return err
+		}
+		if len(names) == 0 {
+			fmt.Println("没有需要处理的冲突。")
+			return nil
+		}
+		fmt.Println("已按远端对齐，本地这版存成了并行稿（不会删）：")
+		for _, n := range names {
+			fmt.Println("  " + n)
+		}
+		return nil
 	}
 	n, err := a.Pull()
 	if err != nil {

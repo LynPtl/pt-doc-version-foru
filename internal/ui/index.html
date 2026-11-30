@@ -94,6 +94,9 @@
   .row.ghost .path { color: var(--muted); }
   .row .sub { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
   .pager { display: flex; gap: 10px; align-items: center; padding: 12px 16px; color: var(--muted); font-size: 12px; }
+  .conflict { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px;
+              border-bottom: 1px solid var(--border); color: var(--warn); font-size: 12px; }
+  .conflict span { flex: 1; line-height: 1.5; }
   .para p { margin: 0 0 10px; }
 
   /* 历史版本预览：模拟一页纸 */
@@ -147,6 +150,10 @@
     <div class="tabs">
       <button class="tab on" id="tab-files">文件</button>
       <button class="tab" id="tab-orphans">已移除<span id="ocount"></span></button>
+    </div>
+    <div class="conflict" id="conflict" style="display:none">
+      <span id="conflict-msg"></span>
+      <button id="keep-remote">以远端为准</button>
     </div>
     <div id="files"></div>
   </div>
@@ -239,6 +246,12 @@ async function loadStatus() {
     ? `其中本工具管理的文档占 ${fmt(mine)}，账号里其它文件占 ${fmt(others)}；` +
       "统计时间 " + new Date(s.measuredAt * 1000).toLocaleString()
     : "尚未测量账号占用；接上 Gitee 后会自动统计。";
+  const conflict = document.getElementById("conflict");
+  if (conflict) {
+    conflict.style.display = s.pullError ? "flex" : "none";
+    const msg = document.getElementById("conflict-msg");
+    if (msg) msg.textContent = s.pullError || "";
+  }
   const pullErr = document.getElementById("pullerr");
   if (pullErr) {
     pullErr.textContent = s.pullError ? "⚠ 远端有未合并的改动" : "";
@@ -395,6 +408,16 @@ function setPane(p) {
   if (p === "orphans") loadOrphans(1).catch(e => toast(e.message, true));
   else renderFiles();
 }
+
+document.getElementById("keep-remote").onclick = async () => {
+  if (!confirm("以远端为准？你本地这一版不会删，会存成一条并行稿，之后可以对比。")) return;
+  try {
+    const r = await api("/api/resolve-pull", {});
+    const names = r.lines || [];
+    toast(names.length ? "已对齐远端；本地存为并行稿：" + names.join("、") : "已经和远端一致");
+    await refresh();
+  } catch (e) { toast(e.message, true); }
+};
 
 document.getElementById("tab-files").onclick = () => setPane("files");
 document.getElementById("tab-orphans").onclick = () => setPane("orphans");

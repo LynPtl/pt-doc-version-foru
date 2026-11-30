@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/go-git/go-git/v5"
 
@@ -146,5 +147,83 @@ func TestInitJoinsExistingRemote(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root2, ".docvault", "repos", "docs-001")); err != nil {
 		t.Fatalf("远端仓库没有落到本地: %v", err)
+	}
+}
+
+// 冲突时以远端为准：主线对齐，本地那版留成并行稿，工作区文件不动。
+func TestKeepRemoteSavesLocalAsLine(t *testing.T) {
+	base := t.TempDir()
+	if _, err := git.PlainInit(filepath.Join(base, "docs-001.git"), true); err != nil {
+		t.Fatal(err)
+	}
+
+	a1, root1 := newApp(t, Options{Remote: base})
+	put(t, root1, "a.txt", "v1")
+	if _, err := a1.Checkin([]string{"a.txt"}, "第一版"); err != nil {
+		t.Fatal(err)
+	}
+
+	a2, root2 := newApp(t, Options{Remote: base})
+	if _, err := a2.Pull(); err != nil {
+		t.Fatal(err)
+	}
+	put(t, root2, "b.txt", "b")
+	if _, err := a2.Checkin([]string{"b.txt"}, "另一台"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 第一台关掉自动拉取，制造分叉
+	a1.st.LastPull = time.Now().Unix()
+	if err := a1.saveState(); err != nil {
+		t.Fatal(err)
+	}
+	put(t, root1, "a.txt", "v1-并发")
+	if _, err := a1.Checkin([]string{"a.txt"}, "并发改动"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a1.Pull(); err == nil {
+		t.Fatal("分叉时 pull 应该报错")
+	}
+
+	lines, err := a1.KeepRemoteFromPull()
+	if err != nil {
+		t.Fatalf("KeepRemoteFromPull: %v", err)
+	}
+	if len(lines) != 1 {
+		t.Fatalf("应生成 1 条并行稿，实际 %v", lines)
+	}
+
+	logB, err := a1.Log("b.txt")
+	if err != nil || len(logB) != 1 {
+		t.Fatalf("对齐后应看到另一台的 b.txt：%v %v", logB, err)
+	}
+
+	all, err := a1.ListLines()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, l := range all {
+		if l.Name == lines[0] {
+			found = true
+			if l.Merged {
+				t.Fatal("本地这条不该被当成已合并")
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("并行稿没有出现在版本线列表里: %+v", all)
+	}
+
+	// 工作区不动：用户手上的内容不该被悄悄替换
+	b, err := os.ReadFile(filepath.Join(root1, "a.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != "v1-并发" {
+		t.Fatalf("工作区被改了: %q", b)
+	}
+	if err := a1.Sync(); err != nil {
+		t.Fatalf("对齐之后推送应成功: %v", err)
 	}
 }
