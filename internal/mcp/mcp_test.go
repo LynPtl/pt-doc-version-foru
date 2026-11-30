@@ -183,3 +183,33 @@ func TestOpenUIReturnsLocalURL(t *testing.T) {
 		stop()
 	}
 }
+
+// 必须在握手阶段就告诉客户端：这个目录里不许跑破坏性 git 命令。
+func TestInitializeCarriesGitSafetyInstructions(t *testing.T) {
+	s, _ := newServer(t)
+	out := runRaw(t, s, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	for _, want := range []string{"git clean", "git reset --hard", "restore"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("instructions missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// get_started 也要带上同样的警告（未配置和已配置两种状态）。
+func TestGetStartedWarnsAboutGit(t *testing.T) {
+	s := newSetup(t)
+	res := run(t, s, call("get_started", map[string]any{}))
+	if !strings.Contains(res[0].Result.Content[0].Text, "git clean") {
+		t.Fatalf("unconfigured get_started lacks warning:\n%s", res[0].Result.Content[0].Text)
+	}
+}
+
+func runRaw(t *testing.T, s *Server, msgs ...string) string {
+	t.Helper()
+	in := strings.NewReader(strings.Join(msgs, "\n") + "\n")
+	var out strings.Builder
+	if err := s.Serve(in, &out); err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	return out.String()
+}
