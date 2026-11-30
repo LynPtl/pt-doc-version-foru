@@ -282,7 +282,8 @@ func (s *Server) call(name string, args map[string]any) (string, error) {
 	case "open_ui":
 		port := 8787
 		if v, ok := args["port"]; ok {
-			if n, ok := v.(float64); ok && n > 0 && n < 65536 {
+			// 0 表示让系统随机分配（测试与端口冲突时都用得上）
+			if n, ok := v.(float64); ok && n >= 0 && n < 65536 {
 				port = int(n)
 			}
 		}

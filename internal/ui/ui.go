@@ -77,6 +77,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/lines", s.guard(s.handleLines))
 	mux.HandleFunc("/api/preview", s.guard(s.handlePreview))
 	mux.HandleFunc("/api/download", s.guard(s.handleDownload))
+	mux.HandleFunc("/api/render", s.guard(s.handleRender))
 	mux.HandleFunc("/api/diff", s.guard(s.handleDiffVersions))
 	mux.HandleFunc("/api/checkin", s.guard(s.handleCheckin))
 	mux.HandleFunc("/api/restore", s.guard(s.handleRestore))
@@ -192,6 +193,18 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "preview": pv})
+}
+
+func (s *Server) handleRender(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	html, err := s.app.RenderVersion(q.Get("path"), q.Get("version"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline'")
+	w.Write([]byte(html))
 }
 
 func (s *Server) handleDiffVersions(w http.ResponseWriter, r *http.Request) {

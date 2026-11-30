@@ -52,6 +52,30 @@
   .hint { color: var(--muted); font-size: 12px; padding: 0 20px 12px; }
   .para { padding: 6px 20px 30px; line-height: 1.8; }
   .para p { margin: 0 0 10px; }
+
+  /* 历史版本预览：模拟一页纸 */
+  .docview {
+    background: #fff; color: #1a1a1a; max-width: 820px; margin: 16px 20px 40px;
+    padding: 44px 52px; border-radius: 3px; box-shadow: 0 1px 4px rgba(0,0,0,.14);
+    font-family: "Times New Roman", "SimSun", "宋体", serif; font-size: 15px; line-height: 1.8;
+    overflow-wrap: anywhere;
+  }
+  .docview h1 { font-size: 24px; margin: 0 0 16px; font-weight: 700; }
+  .docview h2 { font-size: 19px; margin: 20px 0 10px; font-weight: 700; }
+  .docview h3 { font-size: 17px; margin: 16px 0 8px; font-weight: 700; }
+  .docview h4 { font-size: 15px; margin: 14px 0 6px; font-weight: 700; }
+  .docview p { margin: 0 0 10px; }
+  .docview .doc-li { margin: 0 0 6px; }
+  .docview table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 14px; }
+  .docview td, .docview th { border: 1px solid #cfcfcf; padding: 5px 8px; vertical-align: top; }
+  .docview th { background: #f4f4f6; font-weight: 600; }
+  .docview img { max-width: 100%; height: auto; }
+  .docview .doc-pagebreak { border: 0; border-top: 2px dashed #ccc; margin: 22px 0; }
+  .docview .doc-slide { border: 1px solid #ddd; border-radius: 6px; padding: 12px 16px; margin: 12px 0; }
+  .docview .doc-slide-no { font-size: 12px; color: #888; margin-bottom: 6px; }
+  .docview .doc-img-note { color: #888; font-size: 13px; }
+  .docview .doc-pre { white-space: pre-wrap; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  .docview .doc-tab { display: inline-block; width: 2em; }
 </style>
 </head>
 <body>
@@ -213,9 +237,22 @@ async function showPreview(path, v, prevHash) {
   } catch (e) { toast(e.message, true); return; }
 
   const kb = (pv.size / 1024).toFixed(0);
+
+  // 先拿排版后的 HTML；失败再退回纯文本段落
+  let rendered = "";
+  if (!pv.unsupported) {
+    try {
+      const resp = await fetch("/api/render?k=" + encodeURIComponent(key) +
+        "&path=" + encodeURIComponent(path) + "&version=" + encodeURIComponent(v.hash));
+      if (resp.ok) rendered = await resp.text();
+    } catch (e) { /* 退回文本 */ }
+  }
+
   let body;
   if (pv.unsupported) {
     body = '<div class="hint">这类文件只能下载后用 Word 打开，页面无法显示内容。</div>';
+  } else if (rendered) {
+    body = '<div class="docview">' + rendered + "</div>";
   } else {
     body = '<div class="para">' + pv.paragraphs.map(p => `<p>${esc(p)}</p>`).join("") + "</div>";
     if (pv.truncated) body += '<div class="hint">内容较长，只显示前 300 段。</div>';

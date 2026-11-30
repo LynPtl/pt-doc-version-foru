@@ -10,6 +10,7 @@ import (
 
 	"pt-doc-version-foru/internal/diff"
 	"pt-doc-version-foru/internal/doc"
+	"pt-doc-version-foru/internal/render"
 	"pt-doc-version-foru/internal/store"
 )
 
