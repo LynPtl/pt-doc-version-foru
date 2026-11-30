@@ -756,6 +756,58 @@ func cmdSandbox(args []string) error {
 
 const libreOfficeURL = "https://www.libreoffice.org/download/download-libreoffice/"
 
+// installOfficeFromMirror 从国内镜像下载 msi 并安装（比 winget 用的官方站快一个数量级）。
+func installOfficeFromMirror() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+
+	fmt.Println("查询镜像上的最新版本…")
+	ver, err := render.LatestMirrorVersion(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("查不到版本：%w", err)
+	}
+	fmt.Printf("最新稳定版：%s\n", ver)
+
+	dest := filepath.Join(os.TempDir(), "LibreOffice_"+ver+"_Win_x86-64.msi")
+	var lastErr error
+	for _, u := range render.MirrorCandidates(ver) {
+		fmt.Printf("下载：%s\n", u)
+		start := time.Now()
+		n, derr := render.Download(ctx, nil, u, dest, func(done, total int64) {
+			if total > 0 {
+				fmt.Printf("\r  %3.0f%%  %.1f / %.1f MB",
+					float64(done)*100/float64(total), float64(done)/(1<<20), float64(total)/(1<<20))
+			}
+		})
+		if derr == nil {
+			fmt.Printf("\r  完成：%.1f MB，用时 %s\n", float64(n)/(1<<20), time.Since(start).Round(time.Second))
+			lastErr = nil
+			break
+		}
+		lastErr = derr
+		fmt.Println("\n  这个镜像失败，换下一个")
+	}
+	if lastErr != nil {
+		return lastErr
+	}
+
+	fmt.Println("开始安装（会弹管理员确认；装完这个窗口才有结果）…")
+	cmd := exec.Command("msiexec", "/i", dest, "/passive", "/norestart")
+	if err := cmd.Run(); err != nil {
+		fmt.Println("安装没完成：" + err.Error())
+		fmt.Println("安装包已经下载好了，可以手动双击：")
+		fmt.Println("  " + dest)
+		return fmt.Errorf("msiexec: %w", err)
+	}
+	if p, found := render.FindSoffice(); found {
+		fmt.Println("安装完成：" + p)
+		fmt.Println("重开助手（或 /mcp reload），预览就会切换到 PDF 模式。")
+	} else {
+		fmt.Println("安装命令执行完了，但暂未检测到 soffice；重启终端后再运行 docvault office --check。")
+	}
+	return nil
+}
+
 func cmdOffice(args []string) error {
 	_, opts := splitArgs(args)
 
@@ -773,10 +825,37 @@ func cmdOffice(args []string) error {
 		return nil
 	}
 
+	if _, ok := opts["plan"]; ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		ver, err := render.LatestMirrorVersion(ctx, nil)
+		if err != nil {
+			return err
+		}
+		fmt.Println("镜像上的最新稳定版：" + ver)
+		for _, u := range render.MirrorCandidates(ver) {
+			fmt.Println("  " + u)
+		}
+		return nil
+	}
+
 	if _, ok := opts["install"]; ok {
 		if p, found := render.FindSoffice(); found {
 			fmt.Println("已经装了：" + p)
 			return nil
+		}
+		_, forceWinget := opts["winget"]
+		_, forceMirror := opts["mirror"]
+		if !forceWinget {
+			if err := installOfficeFromMirror(); err == nil {
+				return nil
+			} else {
+				fmt.Println("镜像下载/安装失败：" + err.Error())
+				if forceMirror {
+					return nil
+				}
+				fmt.Println("改用 winget 再试一次…")
+			}
 		}
 		winget, err := exec.LookPath("winget")
 		if err != nil {
@@ -815,8 +894,9 @@ func cmdOffice(args []string) error {
 	fmt.Println("内置引擎能显示标题、加粗、表格、图片，但没有分页/页眉页脚/图表等精确排版。")
 	fmt.Println()
 	fmt.Println("装 LibreOffice（约 350 MB，一次性）：")
-	fmt.Println("  docvault office --install   用 winget 自动装")
+	fmt.Println("  docvault office --install   自动装（默认走国内镜像，比 winget 快约 10 倍）")
 	fmt.Println("  docvault office --open      打开官方下载页手动装")
+	fmt.Println("  docvault office --plan      只看镜像版本与下载地址")
 	fmt.Println("装完用 docvault office --check 验证。")
 	return nil
 }

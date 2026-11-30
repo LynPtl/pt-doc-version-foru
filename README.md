@@ -171,11 +171,22 @@ docvault ui --open        # 默认 127.0.0.1:8787
 安装（约 350 MB，一次性，**不会自动装**，必须明确同意）：
 
 ```bat
-安装预览引擎.bat            :: 双击，走 winget 静默安装
-docvault office --install   :: 命令行等价
-docvault office --open      :: 没有 winget 时打开官方下载页
+安装预览引擎.bat            :: 双击，默认走国内镜像下载安装
+docvault office --install   :: 命令行等价（镜像优先，失败自动退回 winget）
+docvault office --plan      :: 只看镜像上的版本与下载地址，不下载
+docvault office --open      :: 打开官方下载页手动装
 docvault office --check     :: 验证是否装好（已装返回 0）
 ```
+
+**国内网络实测**（同一份 165 MB 的 msi）：
+
+| 来源 | 首字节 | 速度 | 下载耗时 |
+|---|---|---|---|
+| 清华 TUNA 镜像 | 0.08 s | 4.1 MB/s | ~40 秒 |
+| 官方 TDF（winget 用的） | 5.19 s | 575 KB/s | ~5 分钟 |
+
+所以默认先走镜像（清华 → 中科大），都失败才退回 winget；`--winget` 可强制走 winget，
+`--mirror` 强制只走镜像。下载完会校验字节数，再交给 `msiexec /passive`（会弹一次管理员确认）。
 
 `安装.bat` 里也会问一句「现在装吗？（约 350MB，可跳过）」，选 N 就继续用内置渲染。
 
