@@ -5,6 +5,7 @@ package app
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -120,6 +121,9 @@ func (a *App) SaveVersion(path, version, dest string) (string, error) {
 }
 
 // DiffVersions 比较两个版本，返回段落级差异。
+//
+// 版本哈希不可变，所以结果可以按 (路径, 旧版, 新版) 落盘缓存；
+// 页面每次打开都重新解压两份文档太浪费，第二次起直接读缓存。
 func (a *App) DiffVersions(path, va, vb string) ([]diff.Change, error) {
 	rp, err := a.relAll([]string{path})
 	if err != nil {
@@ -128,6 +132,17 @@ func (a *App) DiffVersions(path, va, vb string) ([]diff.Change, error) {
 	p := rp[0]
 	if !doc.Supported(p) {
 		return nil, fmt.Errorf("这类文件无法比对内容（只存版本）")
+	}
+
+	cachePath := a.diffCachePath(p, va, vb)
+	if b, err := os.ReadFile(cachePath); err == nil {
+		var cached []diff.Change
+		if json.Unmarshal(b, &cached) == nil {
+			if cached == nil {
+				cached = []diff.Change{}
+			}
+			return cached, nil
+		}
 	}
 
 	ab, err := a.VersionBytes(p, va)
@@ -146,7 +161,25 @@ func (a *App) DiffVersions(path, va, vb string) ([]diff.Change, error) {
 	if err != nil {
 		return nil, err
 	}
-	return diff.Paragraphs(ap, bp), nil
+	changes := diff.Paragraphs(ap, bp)
+	if changes == nil {
+		changes = []diff.Change{}
+	}
+	if b, err := json.Marshal(changes); err == nil {
+		dir := filepath.Dir(cachePath)
+		if err := os.MkdirAll(dir, 0o755); err == nil {
+			if os.WriteFile(cachePath, b, 0o644) == nil {
+				pruneCache(dir, 64<<20)
+			}
+		}
+	}
+	return changes, nil
+}
+
+// diffCachePath 用 路径+两个版本号 算文件名；版本号只要前缀唯一即可，但这里用全量。
+func (a *App) diffCachePath(p, va, vb string) string {
+	sum := sha256.Sum256([]byte(p + "\x00" + va + "\x00" + vb))
+	return filepath.Join(a.root, stateDir, "cache", "diff", hex.EncodeToString(sum[:])[:32]+".json")
 }
 
 func isOutside(rel string) bool {

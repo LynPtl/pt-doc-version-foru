@@ -1,11 +1,13 @@
 package app
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"pt-doc-version-foru/internal/diff"
 	"pt-doc-version-foru/internal/render"
 )
 
@@ -154,4 +156,41 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// 版本哈希不可变，同一对版本第二次比较必须直接读缓存，不再解压文档。
+func TestDiffVersionsUsesDiskCache(t *testing.T) {
+	a, root := newApp(t, Options{})
+	put(t, root, "a.txt", "第一版")
+	v1, err := a.Checkin([]string{"a.txt"}, "第一版")
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, root, "a.txt", "第二版改了一点")
+	v2, err := a.Checkin([]string{"a.txt"}, "第二版")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := a.DiffVersions("a.txt", v1[0].Hash, v2[0].Hash)
+	if err != nil || len(first) == 0 {
+		t.Fatalf("first diff: %v %v", first, err)
+	}
+	cachePath := a.diffCachePath("a.txt", v1[0].Hash, v2[0].Hash)
+	if _, err := os.Stat(cachePath); err != nil {
+		t.Fatalf("缓存文件没写出来: %v", err)
+	}
+
+	// 投毒：第二个调用只能来自缓存，否则会重新算出真实差异。
+	poison, _ := json.Marshal([]diff.Change{{Kind: diff.Added, New: "缓存命中"}})
+	if err := os.WriteFile(cachePath, poison, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	second, err := a.DiffVersions("a.txt", v1[0].Hash, v2[0].Hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second) != 1 || second[0].New != "缓存命中" {
+		t.Fatalf("第二次没有走缓存: %+v", second)
+	}
 }
