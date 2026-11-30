@@ -197,6 +197,12 @@ func (a *App) KeepRemoteFromPull() ([]string, error) {
 		}
 		a.st.Pending = false
 		a.st.PullError = ""
+		_ = a.saveState()
+		// 并行稿也要推上去：否则它只在这台机器上，换台电脑看不见，也起不到备份作用。
+		if err := a.Sync(); err != nil {
+			return created, fmt.Errorf("已对齐远端并把本地存成并行稿，但推送失败：%w", err)
+		}
+		return created, nil
 	}
 	_ = a.saveState()
 	return created, nil

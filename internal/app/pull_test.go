@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
 
 	"pt-doc-version-foru/internal/remote"
 )
@@ -225,5 +226,14 @@ func TestKeepRemoteSavesLocalAsLine(t *testing.T) {
 	}
 	if err := a1.Sync(); err != nil {
 		t.Fatalf("对齐之后推送应成功: %v", err)
+	}
+
+	// 并行稿必须推到远端，否则换台电脑看不见，也起不到备份作用。
+	bare, err := git.PlainOpen(filepath.Join(base, "docs-001.git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bare.Reference(plumbing.NewBranchReferenceName(lines[0]), false); err != nil {
+		t.Fatalf("并行稿没推到远端: %v", err)
 	}
 }
