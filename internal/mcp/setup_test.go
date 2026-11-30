@@ -201,3 +201,37 @@ func TestConfigureRejectsBadToken(t *testing.T) {
 		t.Fatalf("expected token error, got %s", res[0].Result.Content[0].Text)
 	}
 }
+
+// 文案必须与实际行为一致：令牌是加密落盘的，不是"只在内存"。
+func TestConfigureMessageDescribesTokenStorage(t *testing.T) {
+	api := &fakeGitee{user: remote.User{Login: "acme", Name: "王小明", Email: "wxm@example.com"}}
+	s := newSetup(t)
+	s.newAPI = func(u, tok string) giteeAPI { return api }
+
+	ws := filepath.Join(t.TempDir(), "我的文档")
+	res := run(t, s, call("configure", map[string]any{"workspace": ws, "token": "SECRET-XYZ"}))
+	if res[0].Result.IsError {
+		t.Fatalf("configure failed: %s", res[0].Result.Content[0].Text)
+	}
+	text := res[0].Result.Content[0].Text
+
+	for _, want := range []string{"DPAPI", "cred", "state.json"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("message must mention %q:\n%s", want, text)
+		}
+	}
+	for _, bad := range []string{"只存在程序内存", "没有写进任何文件"} {
+		if strings.Contains(text, bad) {
+			t.Fatalf("stale claim %q still present:\n%s", bad, text)
+		}
+	}
+
+	// 真的落盘了，而且不是明文
+	raw, err := os.ReadFile(filepath.Join(ws, ".docvault", "cred"))
+	if err != nil {
+		t.Fatalf("cred file missing: %v", err)
+	}
+	if strings.Contains(string(raw), "SECRET-XYZ") {
+		t.Fatal("token stored in plaintext")
+	}
+}
