@@ -18,7 +18,51 @@
 | 归档导出 | 全部分片仓 + 清单 + 校验和，自包含、脱离本程序也能读 |
 | 三种入口 | 命令行、agent（MCP）、本机网页 |
 
-## 快速开始
+## 零配置上手（推荐）
+
+给非技术用户的路径只有三步，配置全由 agent 问出来：
+
+1. 把 `docvault.exe` 放到一个固定位置（例如 `D:\tools\docvault.exe`）。
+2. 打开 agent 的 MCP 配置，粘贴一段（`DOCVAULT_ROOT` 指向一个**还不存在**的文件夹也可以）：
+
+```json
+{
+  "mcpServers": {
+    "docvault": {
+      "command": "D:\\tools\\docvault.exe",
+      "args": ["mcp"],
+      "env": { "DOCVAULT_ROOT": "D:\\我的文档" }
+    }
+  }
+}
+```
+
+3. 对 agent 说：**「帮我配置文档存档」**
+
+agent 会依次问三件事，问完自动建好仓库并解锁全部功能：
+
+| 它会问 | 你的回答 |
+|---|---|
+| 文档放在哪个文件夹？ | 「就用默认的」或指定一个 |
+| 你的名字和邮箱？ | 名字会出现在每条历史记录里 |
+| 要不要备份到 Gitee？ | 「要」则给账号名和令牌；「不要」就只在本机存档 |
+
+配置过程中工作目录还没初始化也没关系：`docvault mcp` 会以「引导模式」启动，
+只暴露 `get_started` / `configure` 两个工具，配置完立刻解锁另外 10 个。
+随时说「现在配置到哪了」可以让 agent 重新读状态；说得不清楚时它会重问，不会替你编名字。
+
+## 手动配置（IT 用）
+
+```bash
+# 只在本机
+docvault init --name "王小明" --email "wxm@example.com"
+
+# 接 Gitee
+set DOCVAULT_TOKEN=私人令牌
+docvault init --name "王小明" --email "wxm@example.com" --gitee-user 账号 --prefix docs --used-mb 0
+```
+
+## 快速开始（命令行）
 
 ```bash
 # 1. 初始化（本地仓库，先不接远端）
