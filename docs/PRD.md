@@ -540,7 +540,7 @@ repo: docs-011
 | M2 | 完成 | docx/xlsx/pptx/txt 段落抽取、段落级 diff、规则说明兜底、OpenAI 兼容生成、`prepare` 预填、`checkin` 省略说明时逐文件生成 |
 | M3 | 完成 | 版本线（导入外部稿、三方段落对比、人工合并、双父汇合提交）、`lines`/`import`/`compare`/`merge` 命令 |
 | M4 | 完成 | MCP 11 工具、stdio JSON-RPC、一次性确认令牌、`config` 生成客户端片段 |
-| M5 | 基本完成 | 本机页面（文件/时间线/存档/回滚/并行稿对比）、归档导出；归档只读挂载未做 |
+| M5 | 基本完成 | 本机页面（文件/时间线/存档/回滚/导入并行稿/三方对比/上传最终稿合并）、归档导出；归档只读挂载未做 |
 | M6 | 完成 | agent 引导配置：未初始化即可连接、`get_started`/`configure`、配置后即时解锁、`doctor` 自检 |
 | M7 | 完成 | 一键安装：自动写入 pi/Claude/omp 的 MCP 配置、备份、拒绝破坏非法 JSON、`安装.bat`；仓库级 git 身份 |
 

@@ -38,6 +38,16 @@ type Classified struct {
 // ImportParallel 把外部稿导入为一条版本线。
 // baseVersion 为空时以主线最新提交为基底。
 func (a *App) ImportParallel(path, sourceFile, baseVersion string) (store.Version, error) {
+	content, err := os.ReadFile(sourceFile)
+	if err != nil {
+		return store.Version{}, fmt.Errorf("读取外部稿: %w", err)
+	}
+	return a.ImportParallelBytes(path, content, filepath.Base(sourceFile), baseVersion)
+}
+
+// ImportParallelBytes 接收外部稿内容。
+// 页面用文件上传：浏览器拿不到本地路径，只能把字节送过来。
+func (a *App) ImportParallelBytes(path string, content []byte, sourceName, baseVersion string) (store.Version, error) {
 	if unlock, err := a.lock(); err == nil {
 		defer unlock()
 	} else {
@@ -49,10 +59,8 @@ func (a *App) ImportParallel(path, sourceFile, baseVersion string) (store.Versio
 		return store.Version{}, err
 	}
 	p := rel[0]
-
-	content, err := os.ReadFile(sourceFile)
-	if err != nil {
-		return store.Version{}, fmt.Errorf("读取外部稿: %w", err)
+	if sourceName == "" {
+		sourceName = "外部稿"
 	}
 
 	active := a.repos[a.st.Active]
@@ -67,13 +75,13 @@ func (a *App) ImportParallel(path, sourceFile, baseVersion string) (store.Versio
 		base = h
 	}
 
-	name := lineName(sourceFile)
+	name := lineName(sourceName)
 	if err := active.CreateBranch(name, base); err != nil {
 		return store.Version{}, err
 	}
 
 	m := msg.Commit{
-		Note:   "导入外部稿：" + filepath.Base(sourceFile),
+		Note:   "导入外部稿：" + sourceName,
 		Source: "import",
 		Repo:   active.Name(),
 		Docs:   []msg.Doc{{Path: p, ID: a.idx.Resolve(p), Hash: contentHash(content)}},
@@ -203,6 +211,15 @@ func (a *App) Compare(path, lineA, lineB string) ([]Classified, error) {
 
 // MergeLine 用最终稿内容做汇合提交（双父），历史保留分叉。
 func (a *App) MergeLine(path, line, finalFile, note string) (store.Version, error) {
+	content, err := os.ReadFile(finalFile)
+	if err != nil {
+		return store.Version{}, fmt.Errorf("读取最终稿: %w", err)
+	}
+	return a.MergeLineBytes(path, line, content, note)
+}
+
+// MergeLineBytes 接收最终稿内容，供页面直接上传。
+func (a *App) MergeLineBytes(path, line string, content []byte, note string) (store.Version, error) {
 	if unlock, err := a.lock(); err == nil {
 		defer unlock()
 	} else {
@@ -214,11 +231,6 @@ func (a *App) MergeLine(path, line, finalFile, note string) (store.Version, erro
 		return store.Version{}, err
 	}
 	p := rel[0]
-
-	content, err := os.ReadFile(finalFile)
-	if err != nil {
-		return store.Version{}, fmt.Errorf("读取最终稿: %w", err)
-	}
 
 	active := a.repos[a.st.Active]
 	mainBranch := active.CurrentBranch()

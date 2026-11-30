@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -109,15 +110,15 @@ func fail(w http.ResponseWriter, err error) {
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.app.Status()
 	writeJSON(w, 200, map[string]any{
-		"ok":         true,
-		"active":     st.Active,
-		"shardMB":    float64(st.ShardBytes) / (1 << 20),
-		"usedMB":     float64(st.UsedBytes) / (1 << 20),
-		"limitMB":    float64(st.LimitBytes) / (1 << 20),
-		"shards":     st.Shards,
-		"sealed":     st.Sealed,
-		"pending":    st.Pending,
-		"files":      s.app.Files(),
+		"ok":      true,
+		"active":  st.Active,
+		"shardMB": float64(st.ShardBytes) / (1 << 20),
+		"usedMB":  float64(st.UsedBytes) / (1 << 20),
+		"limitMB": float64(st.LimitBytes) / (1 << 20),
+		"shards":  st.Shards,
+		"sealed":  st.Sealed,
+		"pending": st.Pending,
+		"files":   s.app.Files(),
 	})
 }
 
@@ -241,22 +242,30 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "version": v.Hash, "note": v.Note})
 }
 
+// 浏览器拿不到本地路径，只能把文件内容传上来。
 func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Path       string `json:"path"`
-		SourceFile string `json:"sourceFile"`
-		Base       string `json:"base"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		fail(w, err)
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<20)
+	if err := r.ParseMultipartForm(64 << 20); err != nil {
+		fail(w, fmt.Errorf("读取上传失败（单个文件上限 64 MB）: %w", err))
 		return
 	}
-	v, err := s.app.ImportParallel(req.Path, req.SourceFile, req.Base)
+	f, hdr, err := r.FormFile("file")
+	if err != nil {
+		fail(w, fmt.Errorf("没有收到文件: %w", err))
+		return
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "version": v.Hash})
+	v, err := s.app.ImportParallelBytes(r.FormValue("path"), data, hdr.Filename, r.FormValue("base"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "version": v.Hash, "note": v.Note})
 }
 
 func (s *Server) handleCompare(w http.ResponseWriter, r *http.Request) {
@@ -281,22 +290,28 @@ func (s *Server) handleCompare(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMerge(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Path      string `json:"path"`
-		Line      string `json:"line"`
-		FinalFile string `json:"finalFile"`
-		Note      string `json:"note"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		fail(w, err)
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<20)
+	if err := r.ParseMultipartForm(64 << 20); err != nil {
+		fail(w, fmt.Errorf("读取上传失败（单个文件上限 64 MB）: %w", err))
 		return
 	}
-	v, err := s.app.MergeLine(req.Path, req.Line, req.FinalFile, req.Note)
+	f, _, err := r.FormFile("file")
+	if err != nil {
+		fail(w, fmt.Errorf("没有收到最终稿: %w", err))
+		return
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "version": v.Hash})
+	v, err := s.app.MergeLineBytes(r.FormValue("path"), r.FormValue("line"), data, r.FormValue("note"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "version": v.Hash, "note": v.Note})
 }
 
 // parsePort 兼容 "0"（随机端口）。

@@ -75,6 +75,13 @@
 const key = new URLSearchParams(location.search).get("k") || "";
 let current = null;
 
+async function apiForm(path, formData) {
+  const r = await fetch(path, { method: "POST", body: formData, headers: { "X-Docvault-Key": key } });
+  const j = await r.json().catch(() => ({ ok: false, error: "服务返回了无法解析的内容" }));
+  if (!j.ok) throw new Error(j.error || "操作失败");
+  return j;
+}
+
 async function api(path, body) {
   const opt = { headers: { "X-Docvault-Key": key } };
   if (body !== undefined) {
@@ -133,7 +140,9 @@ async function selectFile(path) {
   box.innerHTML = `<h2>${esc(path)}</h2>
     <div class="bar">
       <button id="save-one" class="primary">存档这一版</button>
+      <button id="import-line">导入并行稿</button>
       <button id="show-lines" class="danger">看并行稿</button>
+      <input type="file" id="import-file" style="display:none">
     </div>
     <div class="hint">回滚不会改写历史：它会作为一次新版本记下来。</div>`;
 
@@ -145,6 +154,21 @@ async function selectFile(path) {
     } catch (e) { toast(e.message, true); }
   };
   document.getElementById("show-lines").onclick = () => showLines(path);
+
+  const impInput = document.getElementById("import-file");
+  document.getElementById("import-line").onclick = () => impInput.click();
+  impInput.onchange = async () => {
+    if (!impInput.files.length) return;
+    const fd = new FormData();
+    fd.append("path", path);
+    fd.append("file", impInput.files[0]);
+    try {
+      const r = await apiForm("/api/import", fd);
+      toast("已导入并行稿：" + (r.note || ""));
+      impInput.value = "";
+      await selectFile(path);
+    } catch (e) { toast(e.message, true); }
+  };
 
   if (!versions.length) {
     box.innerHTML += '<div class="empty">还没有版本记录。</div>';
@@ -191,7 +215,30 @@ async function showLines(path) {
           renderCompare(path, l.name, r.changes);
         } catch (e) { toast(e.message, true); }
       };
+
+      // 合并：浏览器的限制是拿不到路径，所以选文件后上传内容
+      const mergeBtn = document.createElement("button");
+      mergeBtn.textContent = "合并（选最终稿）";
+      const fileInput = document.createElement("input");
+      fileInput.type = "file";
+      fileInput.style.display = "none";
+      mergeBtn.onclick = () => fileInput.click();
+      fileInput.onchange = async () => {
+        if (!fileInput.files.length) return;
+        if (!confirm(`确定把这份最终稿合回主线吗？（版本线 ${l.name}）`)) return;
+        const fd = new FormData();
+        fd.append("path", path);
+        fd.append("line", l.name);
+        fd.append("file", fileInput.files[0]);
+        try {
+          const r = await apiForm("/api/merge", fd);
+          toast("已汇合，新版本 " + (r.version || "").slice(0, 7));
+          await selectFile(path);
+        } catch (e) { toast(e.message, true); }
+      };
       el.appendChild(btn);
+      el.appendChild(mergeBtn);
+      el.appendChild(fileInput);
     }
     box.appendChild(el);
   }
