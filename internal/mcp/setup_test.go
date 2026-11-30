@@ -1,17 +1,19 @@
 package mcp
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"pt-doc-version-foru/internal/app"
+	"pt-doc-version-foru/internal/remote"
 )
 
 // 未配置时也要能连上，并且只暴露引导工具。
 func TestUnconfiguredServerExposesSetupTools(t *testing.T) {
-	root := t.TempDir()
 	s := NewLazy(root)
 	res := run(t, s,
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,

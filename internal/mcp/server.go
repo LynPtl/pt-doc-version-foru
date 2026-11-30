@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"pt-doc-version-foru/internal/app"
+	"pt-doc-version-foru/internal/remote"
 )
 
 const protocolVersion = "2024-11-05"
@@ -195,4 +196,8 @@ func Serve(a *app.App, in io.Reader, out io.Writer) error {
 // ServeLazy 在未配置的工作目录上也能启动，先提供引导工具。
 func ServeLazy(root string, in io.Reader, out io.Writer) error {
 	return NewLazy(root).Serve(in, out)
+}
+
+func defaultAPI(user, token string) giteeAPI {
+	return remote.NewGitee(user, token)
 }

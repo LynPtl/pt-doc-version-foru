@@ -74,6 +74,12 @@ func Init(gitDir, worktree, name string, a Author) (*Repo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("初始化仓库: %w", err)
 	}
+	// 把身份写进仓库配置：用户在别处用 git 查看时也能看到一致的名字。
+	if cfg, cerr := r.Config(); cerr == nil {
+		cfg.User.Name = a.Name
+		cfg.User.Email = a.Email
+		_ = r.SetConfig(cfg)
+	}
 	return &Repo{dir: worktree, gitDir: gitDir, name: name, author: a, git: r, storer: st}, nil
 }
 

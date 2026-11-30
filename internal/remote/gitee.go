@@ -146,3 +146,22 @@ func (g *Gitee) do(ctx context.Context, method, u string, body any, out any) err
 	}
 	return nil
 }
+
+// User 是账号身份信息。
+type User struct {
+	Login string `json:"login"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+// CurrentUser 用令牌读出当前账号的身份，用于自动填提交者信息。
+func (g *Gitee) CurrentUser(ctx context.Context) (User, error) {
+	var u User
+	if err := g.do(ctx, http.MethodGet, g.BaseURL+"/user", nil, &u); err != nil {
+		return User{}, err
+	}
+	if u.Login == "" {
+		return User{}, errors.New("账号信息里没有用户名")
+	}
+	return u, nil
+}
