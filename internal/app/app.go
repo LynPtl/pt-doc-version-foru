@@ -15,8 +15,11 @@ import (
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	"github.com/go-git/go-git/v5/plumbing/transport"
 
+	"pt-doc-version-foru/internal/diff"
+	"pt-doc-version-foru/internal/doc"
 	"pt-doc-version-foru/internal/index"
 	"pt-doc-version-foru/internal/msg"
+	"pt-doc-version-foru/internal/note"
 	"pt-doc-version-foru/internal/remote"
 	"pt-doc-version-foru/internal/store"
 )
@@ -57,6 +60,7 @@ type Options struct {
 	LimitBytes    int64
 	BaselineBytes int64  // 账号在接入前已被占用的容量
 	Prefix        string // 分片仓前缀，默认 docs
+	Notes         note.Generator
 }
 
 // RepoAPI 是托管平台的建仓能力，便于测试注入。
@@ -93,6 +97,7 @@ type App struct {
 	repos map[string]*store.Repo
 	api   RepoAPI
 	token string
+	notes note.Generator
 }
 
 // Init 在工作目录上建立第一个分片仓与本地状态。
@@ -128,7 +133,10 @@ func Init(root string, o Options) (*App, error) {
 		st.Username = o.Username
 	}
 
-	a := &App{root: abs, st: st, repos: map[string]*store.Repo{}, api: o.API, token: o.Token}
+	a := &App{root: abs, st: st, repos: map[string]*store.Repo{}, api: o.API, token: o.Token, notes: o.Notes}
+	if a.notes == nil {
+		a.notes = generatorFromEnv()
+	}
 
 	if o.API != nil {
 		if err := a.claimRemoteShard(first); err != nil {
@@ -168,7 +176,7 @@ func Open(root string) (*App, error) {
 		}
 		recovered = true
 	}
-	a := &App{root: abs, st: st, repos: map[string]*store.Repo{}, token: os.Getenv("DOCVAULT_TOKEN")}
+	a := &App{root: abs, st: st, repos: map[string]*store.Repo{}, token: os.Getenv("DOCVAULT_TOKEN"), notes: generatorFromEnv()}
 	if st.Provider == "gitee" && a.token != "" {
 		a.api = remote.NewGitee(st.Username, a.token)
 	}
@@ -255,16 +263,138 @@ func (a *App) Status() Status {
 	return s
 }
 
-// Checkin 存档一批文件，必要时自动切仓，返回本次产生的版本。
-func (a *App) Checkin(paths []string, note string) ([]store.Version, error) {
-	if len(paths) == 0 {
-		return nil, errors.New("请指定要存档的文件")
+// gen 返回说明生成器；没有配置模型时用规则兜底。
+func (a *App) gen() note.Generator {
+	if a.notes != nil {
+		return a.notes
 	}
+	return note.Rule{}
+}
+
+// generatorFromEnv 允许用环境变量接入 OpenAI 兼容接口。
+// 未配置则返回 nil，由 gen() 回落到规则说明。
+func generatorFromEnv() note.Generator {
+	base := os.Getenv("DOCVAULT_LLM_BASE")
+	model := os.Getenv("DOCVAULT_LLM_MODEL")
+	if base == "" || model == "" {
+		return nil
+	}
+	return &note.OpenAI{BaseURL: base, Key: os.Getenv("DOCVAULT_LLM_KEY"), Model: model}
+}
+
+// Proposal 是一条待确认的版本说明。
+type Proposal struct {
+	Path        string
+	Note        string
+	Added       int
+	Removed     int
+	Modified    int
+	First       bool // 首次存档，没有可比较的上一版
+	Unsupported bool // 该类型无法比对内容
+}
+
+// Prepare 计算每个文件的段落差异并预填说明，供用户确认后再存档。
+func (a *App) Prepare(paths []string) ([]Proposal, error) {
 	rel, err := a.relAll(paths)
 	if err != nil {
 		return nil, err
 	}
 
+	proposals := make([]Proposal, 0, len(rel))
+	var pending []int
+	var files []note.FileDiff
+
+	for _, p := range rel {
+		pr := Proposal{Path: p}
+		if !doc.Supported(p) {
+			pr.Unsupported = true
+			proposals = append(proposals, pr)
+			continue
+		}
+
+		curBytes, err := os.ReadFile(filepath.Join(a.root, filepath.FromSlash(p)))
+		if err != nil {
+			return nil, fmt.Errorf("读取 %s: %w", p, err)
+		}
+		cur, err := doc.ParagraphsBytes(p, curBytes)
+		if err != nil {
+			return nil, err
+		}
+
+		var prev []string
+		if src, _ := a.locate(p); src != nil {
+			vs, _ := src.Versions(p)
+			if len(vs) > 0 {
+				if b, err := src.FileAt(vs[0].Hash, p); err == nil {
+					prev, _ = doc.ParagraphsBytes(p, b)
+				}
+			}
+		}
+
+		changes := diff.Paragraphs(prev, cur)
+		pr.First = len(prev) == 0
+		pr.Added, pr.Removed, pr.Modified = diff.Summary(changes)
+		proposals = append(proposals, pr)
+
+		idx := len(proposals) - 1
+		pending = append(pending, idx)
+		files = append(files, note.FileDiff{Path: p, Changes: changes})
+	}
+
+	if len(files) > 0 {
+		notes, err := a.gen().Generate(context.Background(), files)
+		if err != nil {
+			// 模型不可用时退回规则说明，绝不因为写不出说明就存不了档
+			notes, _ = note.Rule{}.Generate(context.Background(), files)
+		}
+		for i, idx := range pending {
+			proposals[idx].Note = notes[i]
+			if proposals[idx].First {
+				proposals[idx].Note = "首次存档"
+			}
+		}
+	}
+	return proposals, nil
+}
+// Checkin 存档一批文件。note 为空时按段落差异逐文件生成说明。
+func (a *App) Checkin(paths []string, note string) ([]store.Version, error) {
+	if len(paths) == 0 {
+		return nil, errors.New("请指定要存档的文件")
+	}
+	if note == "" {
+		props, err := a.Prepare(paths)
+		if err != nil {
+			return nil, err
+		}
+		var out []store.Version
+		for _, p := range props {
+			n := p.Note
+			if n == "" {
+				n = "存档"
+			}
+			vs, err := a.checkinResolved([]string{p.Path}, n)
+			if errors.Is(err, store.ErrNoChange) {
+				continue
+			}
+			if err != nil {
+				return out, err
+			}
+			out = append(out, vs...)
+		}
+		if len(out) == 0 {
+			return nil, store.ErrNoChange
+		}
+		return out, nil
+	}
+	rel, err := a.relAll(paths)
+	if err != nil {
+		return nil, err
+	}
+	return a.checkinResolved(rel, note)
+}
+
+// checkinResolved 接收已规范化的相对路径。
+func (a *App) checkinResolved(rel []string, note string) ([]store.Version, error) {
 	var carry, normal []string
 	for _, p := range rel {
 		if _, sealed := a.locate(p); sealed {
