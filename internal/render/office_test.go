@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 )
 
 func TestFindSofficeHonoursEnv(t *testing.T) {
@@ -38,5 +40,19 @@ func TestConvertToPDFRequiresRealBinary(t *testing.T) {
 	pdf, err := ConvertToPDF(soffice, "bad.docx", []byte("not a zip"))
 	if err == nil && !bytes.HasPrefix(pdf, []byte("%PDF-")) {
 		t.Fatal("returned non-PDF content without error")
+	}
+}
+
+// 自检不能只看文件存在：一个不产出 PDF 的程序必须被判为不可用。
+func TestCheckSofficeRejectsBrokenBinary(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("这条用 cmd.exe 当坏引擎")
+	}
+	start := time.Now()
+	if err := CheckSoffice(`C:\Windows\System32\cmd.exe`); err == nil {
+		t.Fatal("cmd.exe 不该被当成可用的引擎")
+	}
+	if time.Since(start) > 30*time.Second {
+		t.Fatalf("自检应尽快返回，实际 %v", time.Since(start))
 	}
 }

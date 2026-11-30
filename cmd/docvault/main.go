@@ -812,11 +812,19 @@ func cmdOffice(args []string) error {
 	_, opts := splitArgs(args)
 
 	if _, ok := opts["check"]; ok {
-		if p, found := render.FindSoffice(); found {
-			fmt.Println("已安装：" + p)
-			return nil
+		p, found := render.FindSoffice()
+		if !found {
+			return errors.New("未安装 LibreOffice（预览将使用内置排版）")
 		}
-		return errors.New("未安装 LibreOffice（预览将使用内置排版）")
+		// 只看文件在不在不够：引擎装了也可能打不开文档，这里真转一次。
+		if err := render.CheckSoffice(p); err != nil {
+			fmt.Println("已安装：" + p)
+			fmt.Println("但转换不通：" + err.Error())
+			fmt.Println("预览会自动退回内置排版；可以重装一次：docvault office --install")
+			return errors.New("预览引擎装了但用不了")
+		}
+		fmt.Println("已安装且可用：" + p)
+		return nil
 	}
 
 	if _, ok := opts["open"]; ok {

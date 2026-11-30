@@ -9,6 +9,7 @@ package render
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -44,9 +45,33 @@ func FindSoffice() (string, bool) {
 	return "", false
 }
 
+// ErrTimeout 表示 LibreOffice 卡住不返回（比转不出来更糟：它不报错，只是一直等）。
+var ErrTimeout = errors.New("LibreOffice 转换超时")
+
+// convertTimeout 是单次转换的上限。正常文档 1–3 秒就够；
+// 超过这个时间基本可以认定引擎卡住了，早点退回去用内置排版。
+const convertTimeout = 20 * time.Second
+
+// checkTimeout 给自检用，短一点，免得安装流程白等。
+const checkTimeout = 8 * time.Second
+
 // ConvertToPDF 用 LibreOffice 把文档转成 PDF。
 // 每次调用使用独立的用户配置目录，避免和用户正在运行的 LibreOffice 抢实例。
 func ConvertToPDF(soffice, name string, content []byte) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), convertTimeout)
+	defer cancel()
+	return convert(ctx, soffice, name, content)
+}
+
+// CheckSoffice 真的转一次，确认引擎能用，而不只是文件存在。
+func CheckSoffice(soffice string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
+	defer cancel()
+	_, err := convert(ctx, soffice, "selfcheck.txt", []byte("预览引擎自检\n"))
+	return err
+}
+
+func convert(ctx context.Context, soffice, name string, content []byte) ([]byte, error) {
 	dir, err := os.MkdirTemp("", "docvault-conv-")
 	if err != nil {
 		return nil, err
@@ -65,9 +90,6 @@ func ConvertToPDF(soffice, name string, content []byte) ([]byte, error) {
 	profile := filepath.Join(dir, "profile")
 	profileURL := "file:///" + strings.TrimPrefix(filepath.ToSlash(profile), "/")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	defer cancel()
-
 	cmd := exec.CommandContext(ctx, soffice,
 		"--headless", "--norestore", "--nolockcheck", "--nodefault",
 		"-env:UserInstallation="+profileURL,
@@ -79,7 +101,7 @@ func ConvertToPDF(soffice, name string, content []byte) ([]byte, error) {
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return nil, fmt.Errorf("转换超时（120 秒）")
+			return nil, ErrTimeout
 		}
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {

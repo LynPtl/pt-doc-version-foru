@@ -139,6 +139,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"ok":         true,
 		"pdf":        hasOffice,
+		"pdfBlocked": s.app.PDFBlocked(),
 		"active":     st.Active,
 		"shardMB":    float64(st.ShardBytes) / (1 << 20),
 		"usedMB":     float64(st.UsedBytes) / (1 << 20),

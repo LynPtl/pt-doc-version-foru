@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"pt-doc-version-foru/internal/diff"
 	"pt-doc-version-foru/internal/render"
@@ -192,5 +194,60 @@ func TestDiffVersionsUsesDiskCache(t *testing.T) {
 	}
 	if len(second) != 1 || second[0].New != "缓存命中" {
 		t.Fatalf("第二次没有走缓存: %+v", second)
+	}
+}
+
+// 引擎超时一次之后，短时间内不该让用户再等一遍。
+func TestPDFFailureIsRemembered(t *testing.T) {
+	a, root := newApp(t, Options{})
+	put(t, root, "a.txt", "内容")
+	vs, err := a.Checkin([]string{"a.txt"}, "第一版")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fake := filepath.Join(t.TempDir(), "soffice.exe")
+	if err := os.WriteFile(fake, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DOCVAULT_SOFFICE", fake)
+
+	old := convertToPDF
+	calls := 0
+	convertToPDF = func(soffice, name string, content []byte) ([]byte, error) {
+		calls++
+		return nil, render.ErrTimeout
+	}
+	defer func() { convertToPDF = old }()
+
+	if _, avail, err := a.PDFVersion("a.txt", vs[0].Hash); err == nil || !avail {
+		t.Fatalf("第一次应报超时：err=%v avail=%v", err, avail)
+	}
+	if calls != 1 {
+		t.Fatalf("第一次调用次数 = %d", calls)
+	}
+	if !a.PDFBlocked() {
+		t.Fatal("超时之后没有进入冷却")
+	}
+
+	_, _, err = a.PDFVersion("a.txt", vs[0].Hash)
+	if err == nil || !strings.Contains(err.Error(), "不再重试") {
+		t.Fatalf("冷却期内应直接拒绝：%v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("冷却期内又调用了转换，calls=%d", calls)
+	}
+
+	// 冷却过期后应该重新尝试
+	past := strconv.FormatInt(time.Now().Add(-time.Minute).Unix(), 10)
+	if err := os.WriteFile(a.pdfBlockFile(), []byte(past), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if a.PDFBlocked() {
+		t.Fatal("冷却过期了还显示 blocked")
+	}
+	_, _, _ = a.PDFVersion("a.txt", vs[0].Hash)
+	if calls != 2 {
+		t.Fatalf("冷却过期后应重试，calls=%d", calls)
 	}
 }

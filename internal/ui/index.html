@@ -165,6 +165,7 @@ let current = null;
 let view = "history";        // history / preview / diff / lines / compare
 let lastStamp = null;
 let capPDF = false;
+let pdfBlocked = false;
 let previewAsPDF = true;
 let lastPdfURL = null;
 
@@ -237,7 +238,8 @@ async function loadStatus() {
     ? `其中本工具管理的文档占 ${fmt(mine)}，账号里其它文件占 ${fmt(others)}；` +
       "统计时间 " + new Date(s.measuredAt * 1000).toLocaleString()
     : "尚未测量账号占用；接上 Gitee 后会自动统计。";
-  capPDF = !!s.pdf;
+  capPDF = !!s.pdf && !s.pdfBlocked;
+  pdfBlocked = !!s.pdfBlocked;
   const syncBtn = document.getElementById("sync-btn");
   if (syncBtn) syncBtn.style.display = s.pending ? "" : "none";
   return s;
@@ -539,8 +541,15 @@ async function showPreview(path, v, prevHash) {
       const resp = await fetch(pdfUrl);
       if (resp.ok && (resp.headers.get("content-type") || "").includes("pdf")) {
         pdfBlobURL = URL.createObjectURL(await resp.blob());
+      } else {
+        // 引擎不可用：本次会话别再去要 PDF，提示也换成对应的那句。
+        capPDF = false;
+        pdfBlocked = true;
       }
-    } catch (e) { /* 退回 HTML */ }
+    } catch (e) {
+      capPDF = false;
+      pdfBlocked = true;
+    }
   }
 
   let body;
@@ -556,8 +565,11 @@ async function showPreview(path, v, prevHash) {
   }
 
   if (!capPDF && !pv.unsupported) {
-    body += '<div class="hint">当前是内置排版预览。装了 LibreOffice 之后会渲染成 PDF' +
-      '（分页、页眉页脚、图表都能还原），一次性约 350 MB：让 IT 运行 docvault office --install。</div>';
+    body += pdfBlocked
+      ? '<div class="hint">预览引擎上次转换卡住了，这段时间先用内置排版（10 分钟后自动重试）。' +
+        '要彻底修好，让 IT 运行 docvault office --check 看具体原因。</div>'
+      : '<div class="hint">当前是内置排版预览。装了 LibreOffice 之后会渲染成 PDF' +
+        '（分页、页眉页脚、图表都能还原），一次性约 350 MB：让 IT 运行 docvault office --install。</div>';
   }
 
   if (lastPdfURL) { URL.revokeObjectURL(lastPdfURL); lastPdfURL = null; }
