@@ -746,7 +746,7 @@ func cmdSandbox(args []string) error {
 	fmt.Println("接着可以这样试：")
 	fmt.Printf("  set DOCVAULT_ROOT=%s\n", res.Workspace)
 	fmt.Println("  docvault log 合同/华东框架协议.docx")
-	fmt.Println("  docvault ui --open")
+	fmt.Println("  docvault ui")
 	fmt.Println("  docvault status")
 	fmt.Println()
 	fmt.Printf("重置：docvault sandbox --dir %s\n", dir)

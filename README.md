@@ -147,7 +147,7 @@ docvault config        # 打印可直接粘贴的 mcpServers 片段
 ## 本机页面
 
 ```bash
-docvault ui --open        # 默认 127.0.0.1:8787
+docvault ui                # 默认 127.0.0.1:8787，自动打开浏览器（--no-open 关闭）
 ```
 
 只绑本机并强制带访问密钥。页面提供：文件列表与未存档标记、版本时间线、一键存档、
