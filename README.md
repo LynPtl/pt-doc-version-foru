@@ -243,6 +243,15 @@ docvault ui --open        # 默认 127.0.0.1:8787
 
 ## 开发
 
+构建并同步到运行目录（`%USERPROFILE%\Documents\docvault-tools`，MCP 配置指向这里）：
+
+```bat
+deploy.bat
+```
+
+然后在你正在用的助手里执行 `/mcp reload`——**MCP 是常驻进程，重新编译不会热替换它**，
+不 reload 就还在用旧版本。
+
 ```bash
 go build -o docvault.exe ./cmd/docvault
 go test ./...
