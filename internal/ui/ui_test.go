@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"pt-doc-version-foru/internal/render"
 	"testing"
 
 	"pt-doc-version-foru/internal/app"
@@ -271,5 +273,46 @@ func TestRenderReturnsStyledHTML(t *testing.T) {
 	}
 	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") {
 		t.Fatalf("missing CSP: %q", csp)
+	}
+}
+
+// 装了 LibreOffice 时 /api/pdf 返回真实 PDF；没装时明确返回 409 让前端回落。
+func TestPDFEndpoint(t *testing.T) {
+	s, root := newUI(t)
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, _ := zw.Create("[Content_Types].xml")
+	w.Write([]byte(`<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`))
+	w, _ = zw.Create("_rels/.rels")
+	w.Write([]byte(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`))
+	w, _ = zw.Create("word/document.xml")
+	w.Write([]byte(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>PDF 测试</w:t></w:r></w:p></w:body></w:document>`))
+	zw.Close()
+	os.WriteFile(filepath.Join(root, "a.docx"), buf.Bytes(), 0o644)
+
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/checkin?k="+s.Key(), strings.NewReader(`{"paths":["a.docx"]}`)))
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/versions?k="+s.Key()+"&path=a.docx", nil))
+	var vs struct {
+		Versions []struct {
+			Hash string `json:"hash"`
+		} `json:"versions"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &vs)
+
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/pdf?k="+s.Key()+"&path=a.docx&version="+vs.Versions[0].Hash, nil))
+
+	_, hasOffice := render.FindSoffice()
+	if hasOffice {
+		if rec.Code != 200 || !strings.HasPrefix(rec.Body.String(), "%PDF-") {
+			t.Fatalf("expected PDF, got %d %q", rec.Code, rec.Body.String()[:20])
+		}
+	} else {
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("expected 409 without LibreOffice, got %d", rec.Code)
+		}
 	}
 }

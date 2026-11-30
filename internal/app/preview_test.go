@@ -113,3 +113,43 @@ func TestDiffVersions(t *testing.T) {
 		t.Fatalf("unexpected: %+v", changes[0])
 	}
 }
+
+// 装了 LibreOffice 时：转出 PDF 并按内容哈希缓存，第二次不再转换。
+func TestPDFVersionCaches(t *testing.T) {
+	if _, ok := render.FindSoffice(); !ok {
+		t.Skip("未安装 LibreOffice")
+	}
+	a, root := newApp(t, Options{})
+	put(t, root, "a.txt", "第一版内容")
+	vs, err := a.Checkin([]string{"a.txt"}, "初版")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pdf, avail, err := a.PDFVersion("a.txt", vs[0].Hash)
+	if err != nil {
+		t.Fatalf("PDFVersion: %v", err)
+	}
+	if !avail || !strings.HasPrefix(string(pdf), "%PDF-") {
+		t.Fatalf("avail=%v head=%q", avail, string(pdf[:min(5, len(pdf))]))
+	}
+
+	cacheDir := filepath.Join(root, ".docvault", "cache", "pdf")
+	entries, _ := os.ReadDir(cacheDir)
+	if len(entries) != 1 {
+		t.Fatalf("want 1 cached pdf, got %d", len(entries))
+	}
+
+	// 再取一次应命中缓存（内容一致）
+	again, _, err := a.PDFVersion("a.txt", vs[0].Hash)
+	if err != nil || len(again) != len(pdf) {
+		t.Fatalf("cache miss: %v", err)
+	}
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

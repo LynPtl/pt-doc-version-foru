@@ -162,3 +162,73 @@ func (a *App) RenderVersion(path, version string) (string, error) {
 	}
 	return render.Render(rp[0], content)
 }
+
+// PDFVersion 用 LibreOffice 把某版渲染成 PDF（高保真）。
+// 未安装时返回 ok=false，由调用方回落到内置 HTML 渲染。
+// 结果按内容哈希缓存，同一版本只转换一次。
+func (a *App) PDFVersion(path, version string) (pdf []byte, available bool, err error) {
+	soffice, ok := render.FindSoffice()
+	if !ok {
+		return nil, false, nil
+	}
+	content, err := a.VersionBytes(path, version)
+	if err != nil {
+		return nil, true, err
+	}
+
+	sum := sha256.Sum256(content)
+	cacheDir := filepath.Join(a.root, stateDir, "cache", "pdf")
+	cachePath := filepath.Join(cacheDir, hex.EncodeToString(sum[:])+".pdf")
+	if b, rerr := os.ReadFile(cachePath); rerr == nil && len(b) > 5 {
+		return b, true, nil
+	}
+
+	rp, err := a.relAll([]string{path})
+	if err != nil {
+		return nil, true, err
+	}
+	out, err := render.ConvertToPDF(soffice, rp[0], content)
+	if err != nil {
+		return nil, true, err
+	}
+	if err := os.MkdirAll(cacheDir, 0o755); err == nil {
+		_ = os.WriteFile(cachePath, out, 0o644)
+		pruneCache(cacheDir, 512<<20)
+	}
+	return out, true, nil
+}
+
+// pruneCache 把缓存控制在给定大小内（按修改时间淘汰最旧的）。
+func pruneCache(dir string, limit int64) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type item struct {
+		path string
+		size int64
+		mod  int64
+	}
+	var items []item
+	var total int64
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil || info.IsDir() {
+			continue
+		}
+		items = append(items, item{filepath.Join(dir, e.Name()), info.Size(), info.ModTime().UnixNano()})
+		total += info.Size()
+	}
+	if total <= limit {
+		return
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].mod < items[j].mod })
+	for _, it := range items {
+		if total <= limit {
+			break
+		}
+		if os.Remove(it.path) == nil {
+			total -= it.size
+		}
+	}
+}
