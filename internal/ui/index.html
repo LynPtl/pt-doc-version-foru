@@ -83,6 +83,17 @@
   .block-add { border-left-color: var(--ok); background: rgba(34,197,94,.08); }
   .block-del { border-left-color: var(--danger); background: rgba(239,68,68,.07); color: var(--muted); }
   .dchange button.expand { margin-top: 8px; font-size: 12px; padding: 2px 8px; }
+  .tabs { display: flex; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+  .tab { padding: 3px 11px; border-radius: 999px; font-size: 13px; }
+  .tab.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .folder { display: flex; gap: 6px; align-items: center; padding: 6px 16px; cursor: pointer;
+            color: var(--muted); font-size: 13px; user-select: none; }
+  .folder:hover { color: var(--accent); }
+  .folder .caret { width: 12px; display: inline-block; text-align: center; }
+  .folder .count { margin-left: auto; font-size: 12px; opacity: .65; }
+  .row.ghost .path { color: var(--muted); }
+  .row .sub { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .pager { display: flex; gap: 10px; align-items: center; padding: 12px 16px; color: var(--muted); font-size: 12px; }
   .para p { margin: 0 0 10px; }
 
   /* 历史版本预览：模拟一页纸 */
@@ -131,6 +142,10 @@
         <option value="name">按名字</option>
         <option value="dirty">未存档在前</option>
       </select>
+    </div>
+    <div class="tabs">
+      <button class="tab on" id="tab-files">文件</button>
+      <button class="tab" id="tab-orphans">已移除<span id="ocount"></span></button>
     </div>
     <div id="files"></div>
   </div>
@@ -230,34 +245,126 @@ async function loadStatus() {
 
 let allDocs = [];
 let fileQuery = "";
+let pane = "files";
+let orphans = [];
+let orphanPage = 1, orphanTotal = 0;
+let collapsed = new Set(JSON.parse(localStorage.getItem("docvault.collapsed") || "[]"));
 
+function sortDocs(docs) {
+  const mode = document.getElementById("sort").value;
+  if (mode === "name") return docs.slice().sort((a, b) => a.path.localeCompare(b.path, "zh"));
+  if (mode === "dirty") return docs.slice().sort((a, b) => (b.changed - a.changed) || a.path.localeCompare(b.path, "zh"));
+  return docs.slice().sort((a, b) => (a.modified < b.modified ? 1 : a.modified > b.modified ? -1 : 0));
+}
+
+function countFiles(node) {
+  let n = node.files.length;
+  for (const c of node.dirs.values()) n += countFiles(c);
+  return n;
+}
+
+function toggleFolder(path) {
+  if (collapsed.has(path)) collapsed.delete(path);
+  else collapsed.add(path);
+  localStorage.setItem("docvault.collapsed", JSON.stringify([...collapsed]));
+  renderFiles();
+}
+
+// 左侧按目录树排：文件夹可折叠，文件只显示自己的名字，完整路径放悬停提示。
 function renderFiles() {
   const q = fileQuery.trim().toLowerCase();
-  let docs = allDocs.filter(d => !q || d.path.toLowerCase().includes(q));
-  const mode = document.getElementById("sort").value;
-  if (mode === "name") {
-    docs = docs.slice().sort((a, b) => a.path.localeCompare(b.path, "zh"));
-  } else if (mode === "dirty") {
-    docs = docs.slice().sort((a, b) => (b.changed - a.changed) || a.path.localeCompare(b.path, "zh"));
-  } else {
-    docs = docs.slice().sort((a, b) => (a.modified < b.modified ? 1 : a.modified > b.modified ? -1 : 0));
-  }
+  const searching = q.length > 0;
+  const docs = sortDocs(allDocs.filter(d => !q || d.path.toLowerCase().includes(q)));
   const box = document.getElementById("files");
   box.innerHTML = "";
   if (!docs.length) {
-    box.innerHTML = '<div class="empty">' + (allDocs.length ? "没有匹配的文件。" : "这个文件夹还是空的。") + '</div>';
+    box.innerHTML = '<div class="empty">' + (allDocs.length ? "没有匹配的文件。" : "这个文件夹还是空的。") + "</div>";
     return;
   }
+
+  const root = { dirs: new Map(), files: [] };
   for (const d of docs) {
+    const parts = d.path.split("/");
+    let node = root, prefix = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      prefix = prefix ? prefix + "/" + parts[i] : parts[i];
+      if (!node.dirs.has(parts[i])) node.dirs.set(parts[i], { dirs: new Map(), files: [], path: prefix });
+      node = node.dirs.get(parts[i]);
+    }
+    node.files.push(d);
+  }
+
+  const walk = (node, depth) => {
+    for (const [name, child] of node.dirs) {
+      const open = searching || !collapsed.has(child.path);
+      const row = document.createElement("div");
+      row.className = "folder";
+      row.style.paddingLeft = (12 + depth * 14) + "px";
+      row.innerHTML = `<span class="caret">${open ? "▾" : "▸"}</span><span>${esc(name)}</span><span class="count">${countFiles(child)}</span>`;
+      row.title = child.path;
+      row.onclick = () => { if (!searching) toggleFolder(child.path); };
+      box.appendChild(row);
+      if (open) walk(child, depth + 1);
+    }
+    for (const d of node.files) {
+      const el = document.createElement("div");
+      el.className = "row" + (d.path === current ? " active" : "");
+      el.style.paddingLeft = (12 + depth * 14) + "px";
+      el.innerHTML = `<span class="dot ${d.changed ? "" : "clean"}"></span>
+        <span class="path">${esc(d.path.split("/").pop())}</span>
+        <span class="size">${d.sizeKB.toFixed(0)} KB</span>`;
+      el.title = d.path + (d.note ? " · 上一版：" + d.note : "");
+      el.onclick = () => selectFile(d.path);
+      box.appendChild(el);
+    }
+  };
+  walk(root, 0);
+}
+
+function renderOrphans() {
+  const q = fileQuery.trim().toLowerCase();
+  const items = orphans.filter(o => !q || o.path.toLowerCase().includes(q));
+  const box = document.getElementById("files");
+  box.innerHTML = "";
+  if (!items.length) {
+    box.innerHTML = '<div class="empty">' + (orphanTotal ? "没有匹配的。" : "没有已移除的文件。") + "</div>";
+    return;
+  }
+  for (const o of items) {
     const el = document.createElement("div");
-    el.className = "row" + (d.path === current ? " active" : "");
-    el.innerHTML = `<span class="dot ${d.changed ? "" : "clean"}"></span>
-      <span class="path">${esc(d.path)}</span>
-      <span class="size">${d.sizeKB.toFixed(0)} KB</span>`;
-    el.title = d.note ? ("上一版：" + d.note) : "";
-    el.onclick = () => selectFile(d.path);
+    el.className = "row ghost" + (o.path === current ? " active" : "");
+    el.innerHTML = `<span class="path">${esc(o.path)}<span class="sub">${esc(o.time)} · ${esc(o.note || "（无说明）")}</span></span>
+      <span class="size">${esc(o.short)}</span>`;
+    el.title = "已不在工作区；点开可恢复到任意一版";
+    el.onclick = () => selectFile(o.path);
     box.appendChild(el);
   }
+  const pages = Math.max(1, Math.ceil(orphanTotal / 20));
+  if (pages > 1) {
+    const pager = document.createElement("div");
+    pager.className = "pager";
+    pager.innerHTML = `<button id="oprev" ${orphanPage <= 1 ? "disabled" : ""}>上一页</button>
+      <span>第 ${orphanPage} / ${pages} 页 · 共 ${orphanTotal} 个</span>
+      <button id="onext" ${orphanPage >= pages ? "disabled" : ""}>下一页</button>`;
+    box.appendChild(pager);
+    document.getElementById("oprev").onclick = () => loadOrphans(orphanPage - 1);
+    document.getElementById("onext").onclick = () => loadOrphans(orphanPage + 1);
+  }
+}
+
+function renderList() {
+  if (pane === "orphans") renderOrphans();
+  else renderFiles();
+}
+
+async function loadOrphans(page) {
+  orphanPage = Math.max(1, page || 1);
+  const r = await api("/api/orphans?page=" + orphanPage);
+  orphans = r.items || [];
+  orphanTotal = r.total || 0;
+  const badge = document.getElementById("ocount");
+  badge.textContent = orphanTotal ? `(${orphanTotal})` : "";
+  renderOrphans();
 }
 
 async function loadFiles() {
@@ -265,50 +372,73 @@ async function loadFiles() {
   allDocs = docs;
   const dirty = docs.filter(d => d.changed).length;
   document.getElementById("dirty").textContent = dirty ? `● ${dirty} 项未存档` : "";
-  renderFiles();
+  renderList();
+  try {
+    const o = await api("/api/orphans?size=1");
+    orphanTotal = o.total || 0;
+    document.getElementById("ocount").textContent = orphanTotal ? `(${orphanTotal})` : "";
+  } catch (e) { /* 角标失败不影响主列表 */ }
 }
 
-document.getElementById("q").oninput = (e) => { fileQuery = e.target.value; renderFiles(); };
-document.getElementById("sort").onchange = renderFiles;
+function setPane(p) {
+  pane = p;
+  document.getElementById("tab-files").classList.toggle("on", p === "files");
+  document.getElementById("tab-orphans").classList.toggle("on", p === "orphans");
+  if (p === "orphans") loadOrphans(1).catch(e => toast(e.message, true));
+  else renderFiles();
+}
+
+document.getElementById("tab-files").onclick = () => setPane("files");
+document.getElementById("tab-orphans").onclick = () => setPane("orphans");
+document.getElementById("q").oninput = (e) => { fileQuery = e.target.value; renderList(); };
+document.getElementById("sort").onchange = renderList;
 
 async function selectFile(path) {
   current = path;
   view = "history";
   await loadFiles();
   const { versions } = await api("/api/versions?path=" + encodeURIComponent(path));
+  // 历史里有、工作区里没有的文件：只能看和找回，不能存档。
+  const ghost = !allDocs.some(d => d.path === path);
   const box = document.getElementById("detail");
   box.innerHTML = `<h2>${esc(path)}</h2>
     <div class="bar">
-      <button id="save-one" class="primary">存档这一版</button>
-      <button id="import-line">导入并行稿</button>
-      <button id="show-lines" class="danger">看并行稿</button>
-      <input type="file" id="import-file" style="display:none">
+      ${ghost
+        ? '<span class="meta">这份文件已不在工作区</span>'
+        : `<button id="save-one" class="primary">存档这一版</button>
+           <button id="import-line">导入并行稿</button>
+           <button id="show-lines" class="danger">看并行稿</button>
+           <input type="file" id="import-file" style="display:none">`}
     </div>
-    <div class="hint">回滚不会改写历史：它会作为一次新版本记下来。</div>`;
+    <div class="hint">${ghost
+      ? "历史还在。点任意一版的「恢复这版」就把它找回来。"
+      : "回滚不会改写历史：它会作为一次新版本记下来。"}</div>`;
 
-  document.getElementById("save-one").onclick = async () => {
-    try {
-      const r = await api("/api/checkin", { paths: [path] });
-      toast(r.saved.join("；"));
-      await refresh();
-    } catch (e) { toast(e.message, true); }
-  };
-  document.getElementById("show-lines").onclick = () => showLines(path);
+  if (!ghost) {
+    document.getElementById("save-one").onclick = async () => {
+      try {
+        const r = await api("/api/checkin", { paths: [path] });
+        toast(r.saved.join("；"));
+        await refresh();
+      } catch (e) { toast(e.message, true); }
+    };
+    document.getElementById("show-lines").onclick = () => showLines(path);
 
-  const impInput = document.getElementById("import-file");
-  document.getElementById("import-line").onclick = () => impInput.click();
-  impInput.onchange = async () => {
-    if (!impInput.files.length) return;
-    const fd = new FormData();
-    fd.append("path", path);
-    fd.append("file", impInput.files[0]);
-    try {
-      const r = await apiForm("/api/import", fd);
-      toast("已导入并行稿：" + (r.note || ""));
-      impInput.value = "";
-      await selectFile(path);
-    } catch (e) { toast(e.message, true); }
-  };
+    const impInput = document.getElementById("import-file");
+    document.getElementById("import-line").onclick = () => impInput.click();
+    impInput.onchange = async () => {
+      if (!impInput.files.length) return;
+      const fd = new FormData();
+      fd.append("path", path);
+      fd.append("file", impInput.files[0]);
+      try {
+        const r = await apiForm("/api/import", fd);
+        toast("已导入并行稿：" + (r.note || ""));
+        impInput.value = "";
+        await selectFile(path);
+      } catch (e) { toast(e.message, true); }
+    };
+  }
 
   if (!versions.length) {
     box.innerHTML += '<div class="empty">还没有版本记录。</div>';
@@ -328,10 +458,13 @@ async function selectFile(path) {
     el.appendChild(view);
 
     const btn = document.createElement("button");
-    btn.textContent = "回到这版";
+    btn.textContent = ghost ? "恢复这版" : "回到这版";
     btn.onclick = async () => {
       const what = v.note ? `「${v.note}」` : "（这一版没有说明）";
-      if (!confirm(`回到 ${v.time} 这一版？\n\n这一版：${what}\n\n如果文件里现在有还没存档的修改，会先自动存一版，不会丢。`)) return;
+      const head = ghost
+        ? `把 ${path} 恢复到 ${v.time} 这一版？\n\n这一版：${what}\n\n文件会重新出现在原来的位置。`
+        : `回到 ${v.time} 这一版？\n\n这一版：${what}\n\n如果文件里现在有还没存档的修改，会先自动存一版，不会丢。`;
+      if (!confirm(head)) return;
       try {
         await api("/api/restore", { path, version: v.hash });
         toast("已恢复，历史保留");
@@ -765,6 +898,7 @@ async function refresh() {
   try {
     await loadStatus();
     await loadFiles();
+    if (pane === "orphans") await loadOrphans(orphanPage);
     if (current) await selectFile(current);
   } catch (e) { toast(e.message, true); }
 }

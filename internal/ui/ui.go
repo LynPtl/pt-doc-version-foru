@@ -84,6 +84,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/versions", s.guard(s.handleVersions))
 	mux.HandleFunc("/api/briefs", s.guard(s.handleBriefs))
 	mux.HandleFunc("/api/stamp", s.guard(s.handleStamp))
+	mux.HandleFunc("/api/orphans", s.guard(s.handleOrphans))
 	mux.HandleFunc("/api/note", s.guard(s.handleNote))
 	mux.HandleFunc("/api/lines", s.guard(s.handleLines))
 	mux.HandleFunc("/api/preview", s.guard(s.handlePreview))
@@ -210,6 +211,51 @@ func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request) {
 		out = append(out, item{Hash: v.Hash, Time: v.Time.Format("2006-01-02 15:04"), Note: v.Note, Repo: v.Repo, Short: short})
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "versions": out})
+}
+
+// handleOrphans 列出「历史里有、工作区里没了」的文件，分页给页面用。
+func (s *Server) handleOrphans(w http.ResponseWriter, r *http.Request) {
+	all, err := s.app.Orphans()
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	q := r.URL.Query()
+	page := 1
+	if v, err := strconv.Atoi(q.Get("page")); err == nil && v > 0 {
+		page = v
+	}
+	size := 20
+	if v, err := strconv.Atoi(q.Get("size")); err == nil && v > 0 && v <= 100 {
+		size = v
+	}
+	start := (page - 1) * size
+	if start > len(all) {
+		start = len(all)
+	}
+	end := start + size
+	if end > len(all) {
+		end = len(all)
+	}
+	type item struct {
+		Path    string `json:"path"`
+		Version string `json:"version"`
+		Short   string `json:"short"`
+		Note    string `json:"note"`
+		Time    string `json:"time"`
+	}
+	items := make([]item, 0, end-start)
+	for _, d := range all[start:end] {
+		short := d.LastVersion
+		if len(short) > 7 {
+			short = short[:7]
+		}
+		items = append(items, item{
+			Path: d.Path, Version: d.LastVersion, Short: short,
+			Note: d.LastNote, Time: d.Modified.Format("2006-01-02 15:04"),
+		})
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "total": len(all), "page": page, "size": size, "items": items})
 }
 
 // handleStamp 给页面轮询用：只读各仓 HEAD，代价很小。
