@@ -451,19 +451,16 @@ func cmdSync(args []string) error {
 
 func printCapacity(a *app.App) {
 	st := a.Status()
-	others := st.OthersBytes
-	if !st.Measured {
-		others = st.Baseline
-	}
-	fmt.Printf("容量：我方仓库 %.1f MB（配额 %.1f MB）· 当前仓 %s %.1f MB / %.1f MB\n",
-		toMB(st.UsedBytes-others), toMB(st.QuotaBytes),
+	fmt.Printf("容量：账号合计 %.1f MB / %.1f MB（%.0f%%）· 当前仓 %s %.1f MB / %.1f MB\n",
+		toMB(st.UsedBytes), toMB(st.QuotaBytes), percent(st.UsedBytes, st.QuotaBytes),
 		st.Active, toMB(st.ShardBytes), toMB(st.LimitBytes))
 	switch {
 	case st.Measured:
-		fmt.Printf("      账号合计约 %.1f MB（其中其它仓库 %.1f MB，测量于 %s，%.0f%%）\n",
-			toMB(st.UsedBytes), toMB(st.OthersBytes), st.OthersAt.Format("01-02 15:04"), percent(st.UsedBytes, st.QuotaBytes))
+		fmt.Printf("      其中我方仓库 %.1f MB，其它仓库 %.1f MB（测量于 %s）\n",
+			toMB(st.UsedBytes-st.OthersBytes), toMB(st.OthersBytes), st.OthersAt.Format("01-02 15:04"))
 	case st.Baseline > 0:
-		fmt.Printf("      账号合计约 %.1f MB（含登记其它仓库 %.1f MB）\n", toMB(st.UsedBytes), toMB(st.Baseline))
+		fmt.Printf("      其中我方仓库 %.1f MB，其它仓库 %.1f MB（手工登记）\n",
+			toMB(st.UsedBytes-st.Baseline), toMB(st.Baseline))
 	default:
 		fmt.Println("      其它仓库未测量（未接远端账号）")
 	}
@@ -646,15 +643,7 @@ func cmdDoctor(args []string) error {
 	st := a.Status()
 	fmt.Printf("工作目录：%s\n", a.Root())
 	fmt.Printf("仓库：%d 个（已封存 %d），当前写入 %s\n", st.Shards, st.Sealed, st.Active)
-	fmt.Printf("容量：我方仓库 %.1f MB / 配额 %.1f MB；当前仓 %.1f MB / %.1f MB\n",
-		float64(st.UsedBytes-st.Baseline)/(1<<20), float64(st.QuotaBytes)/(1<<20),
-		float64(st.ShardBytes)/(1<<20), float64(st.LimitBytes)/(1<<20))
-	if st.Baseline > 0 {
-		fmt.Printf("      已登记其它仓库 %.1f MB，账号合计约 %.1f MB（%.0f%%）\n",
-			float64(st.Baseline)/(1<<20), float64(st.UsedBytes)/(1<<20), percent(st.UsedBytes, st.QuotaBytes))
-	} else {
-		fmt.Println("      其它仓库未登记（Gitee 不提供容量接口；用 docvault usage --set-used-mb 登记）")
-	}
+	printCapacity(a)
 	switch a.TokenSource() {
 	case "env":
 		fmt.Println("令牌：来自环境变量 DOCVAULT_TOKEN")

@@ -143,14 +143,10 @@ async function loadStatus() {
   const fmt = (mb) => mb >= 1024 ? (mb / 1024).toFixed(2).replace(/\.00$/, "") + " GB" : mb.toFixed(1) + " MB";
   const others = s.measured ? s.othersMB : (s.baselineMB || 0);
   const mine = s.usedMB - others;
-  let usage = `我方仓库 ${fmt(mine)} / 配额 ${fmt(s.quotaMB)} · 当前仓 ${fmt(s.shardMB)} / ${fmt(s.limitMB)}`;
-  if (s.measured) {
-    usage += ` · 账号合计约 ${fmt(s.usedMB)}（含其它仓库 ${fmt(s.othersMB)}）`;
-  } else if (others > 0) {
-    usage += ` · 账号合计约 ${fmt(s.usedMB)}（含登记 ${fmt(others)}）`;
-  } else {
-    usage += " · 其它仓库未测量";
-  }
+  const pct = s.quotaMB > 0 ? (s.usedMB / s.quotaMB * 100) : 0;
+  let usage = `账号合计 ${fmt(s.usedMB)} / ${fmt(s.quotaMB)}（${pct.toFixed(1)}%）· 当前仓 ${fmt(s.shardMB)} / ${fmt(s.limitMB)}`;
+  usage += ` · 我方 ${fmt(mine)}`;
+  if (!s.measured && others === 0) usage += " · 其它仓库未测量";
   const el = document.getElementById("usage");
   el.textContent = usage;
   el.title = s.measured
