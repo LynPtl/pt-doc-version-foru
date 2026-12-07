@@ -10,8 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"pt-doc-version-foru/internal/render"
 	"testing"
 
 	"github.com/go-git/go-git/v5"
@@ -278,47 +276,6 @@ func TestRenderReturnsStyledHTML(t *testing.T) {
 	}
 }
 
-// 装了 LibreOffice 时 /api/pdf 返回真实 PDF；没装时明确返回 409 让前端回落。
-func TestPDFEndpoint(t *testing.T) {
-	s, root := newUI(t)
-
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	w, _ := zw.Create("[Content_Types].xml")
-	w.Write([]byte(`<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`))
-	w, _ = zw.Create("_rels/.rels")
-	w.Write([]byte(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`))
-	w, _ = zw.Create("word/document.xml")
-	w.Write([]byte(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>PDF 测试</w:t></w:r></w:p></w:body></w:document>`))
-	zw.Close()
-	os.WriteFile(filepath.Join(root, "a.docx"), buf.Bytes(), 0o644)
-
-	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/checkin?k="+s.Key(), strings.NewReader(`{"paths":["a.docx"]}`)))
-	rec = httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/versions?k="+s.Key()+"&path=a.docx", nil))
-	var vs struct {
-		Versions []struct {
-			Hash string `json:"hash"`
-		} `json:"versions"`
-	}
-	json.Unmarshal(rec.Body.Bytes(), &vs)
-
-	rec = httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/pdf?k="+s.Key()+"&path=a.docx&version="+vs.Versions[0].Hash, nil))
-
-	_, hasOffice := render.FindSoffice()
-	if hasOffice {
-		if rec.Code != 200 || !strings.HasPrefix(rec.Body.String(), "%PDF-") {
-			t.Fatalf("expected PDF, got %d %q", rec.Code, rec.Body.String()[:20])
-		}
-	} else {
-		if rec.Code != http.StatusConflict {
-			t.Fatalf("expected 409 without LibreOffice, got %d", rec.Code)
-		}
-	}
-}
-
 func TestStatusReportsAccountQuota(t *testing.T) {
 	s, _ := newUI(t)
 	rec := httptest.NewRecorder()
@@ -504,5 +461,54 @@ func TestOrphansEndpointPaginates(t *testing.T) {
 	}
 	if len(last) != 1 {
 		t.Fatalf("第二页应为 1 条: %v", last)
+	}
+}
+
+func TestPrepareAndCheckinWithNotes(t *testing.T) {
+	s, root := newUI(t)
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("第一版"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/prepare?k="+s.Key(), strings.NewReader(`{"paths":["a.txt"]}`))
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("prepare status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var prep struct {
+		Proposals []struct {
+			Path  string `json:"path"`
+			Note  string `json:"note"`
+			First bool   `json:"first"`
+		} `json:"proposals"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &prep); err != nil {
+		t.Fatalf("bad prepare body: %s", rec.Body.String())
+	}
+	if len(prep.Proposals) != 1 || !prep.Proposals[0].First || prep.Proposals[0].Note == "" {
+		t.Fatalf("unexpected proposals: %+v", prep.Proposals)
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest("POST", "/api/checkin?k="+s.Key(),
+		strings.NewReader(`{"files":[{"path":"a.txt","note":"确认过的说明"}]}`))
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("checkin status = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/versions?k="+s.Key()+"&path=a.txt", nil))
+	var vs struct {
+		Versions []struct {
+			Note string `json:"note"`
+		} `json:"versions"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &vs); err != nil {
+		t.Fatalf("bad versions body: %s", rec.Body.String())
+	}
+	if len(vs.Versions) != 1 || vs.Versions[0].Note != "确认过的说明" {
+		t.Fatalf("note not applied: %+v", vs.Versions)
 	}
 }

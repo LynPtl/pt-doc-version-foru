@@ -23,7 +23,12 @@ type Store struct {
 
 // Open 返回 dir 下的凭据存储。
 func Open(dir string) *Store {
-	return &Store{path: filepath.Join(dir, "cred")}
+	return OpenNamed(dir, "cred")
+}
+
+// OpenNamed 返回 dir 下指定文件名的凭据存储（例如模型 key）。
+func OpenNamed(dir, name string) *Store {
+	return &Store{path: filepath.Join(dir, name)}
 }
 
 // Path 返回凭据文件位置。

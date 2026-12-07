@@ -7,6 +7,7 @@ package mcp
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -56,11 +57,15 @@ type pending struct {
 	expires time.Time
 }
 
+// giteeAPI 既要能建仓，也要能读账号身份。
+type giteeAPI interface {
+	app.RepoAPI
+	CurrentUser(ctx context.Context) (remote.User, error)
+}
+
 // Server 是 stdio 上的 MCP 服务。
 type Server struct {
-	root     string
 	app      *app.App
-	openErr  error
 	newAPI   func(user, token string) giteeAPI
 	mu       sync.Mutex
 	confirms map[string]pending
@@ -70,30 +75,11 @@ type Server struct {
 
 // New 构造服务（已配置好工作目录）。
 func New(a *app.App) *Server {
-	return &Server{root: a.Root(), app: a, confirms: map[string]pending{}, newAPI: defaultAPI}
+	return &Server{app: a, confirms: map[string]pending{}, newAPI: defaultAPI}
 }
 
-// NewLazy 构造服务：工作目录还没配置也能启动，先提供引导配置的几个工具。
-func NewLazy(root string) *Server {
-	s := &Server{root: root, confirms: map[string]pending{}, newAPI: defaultAPI}
-	if a, err := app.Open(root); err == nil {
-		s.app = a
-	} else {
-		s.openErr = err
-	}
-	return s
-}
-
-// Configured 表示是否已经完成初始化。
-func (s *Server) Configured() bool { return s.app != nil }
-
-// tools 返回当前状态下可用的工具：未配置时只有引导工具。
-func (s *Server) tools() []map[string]any {
-	if s.app == nil {
-		return setupTools()
-	}
-	return tools()
-}
+// tools 返回可用的工具。
+func (s *Server) tools() []map[string]any { return tools() }
 
 // Serve 读取换行分隔的 JSON-RPC 消息并逐条响应，直到输入结束。
 func (s *Server) Serve(in io.Reader, out io.Writer) error {
@@ -153,7 +139,13 @@ func (s *Server) handle(req request) *response {
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return fail(-32602, "参数格式错误")
 		}
-		text, err := s.dispatch(p.Name, p.Arguments)
+		if s.app == nil {
+			return ok(map[string]any{
+				"content": []map[string]any{{"type": "text", "text": "工作目录还没初始化，先运行 docvault init"}},
+				"isError": true,
+			})
+		}
+		text, err := s.call(p.Name, p.Arguments)
 		if err != nil {
 			return ok(map[string]any{
 				"content": []map[string]any{{"type": "text", "text": err.Error()}},
@@ -206,11 +198,6 @@ func (s *Server) needConfirm(action, desc string) error {
 // Serve 是给 CLI 用的便捷入口。
 func Serve(a *app.App, in io.Reader, out io.Writer) error {
 	return New(a).Serve(in, out)
-}
-
-// ServeLazy 在未配置的工作目录上也能启动，先提供引导工具。
-func ServeLazy(root string, in io.Reader, out io.Writer) error {
-	return NewLazy(root).Serve(in, out)
 }
 
 func defaultAPI(user, token string) giteeAPI {

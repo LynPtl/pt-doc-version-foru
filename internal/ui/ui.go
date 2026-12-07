@@ -23,7 +23,7 @@ import (
 
 	"pt-doc-version-foru/internal/app"
 	"pt-doc-version-foru/internal/diff"
-	"pt-doc-version-foru/internal/render"
+	"pt-doc-version-foru/internal/store"
 )
 
 //go:embed index.html
@@ -91,10 +91,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/preview", s.guard(s.handlePreview))
 	mux.HandleFunc("/api/download", s.guard(s.handleDownload))
 	mux.HandleFunc("/api/render", s.guard(s.handleRender))
-	mux.HandleFunc("/api/pdf", s.guard(s.handlePDF))
 	mux.HandleFunc("/api/sync", s.guard(s.handleSync))
 	mux.HandleFunc("/api/diff", s.guard(s.handleDiffVersions))
 	mux.HandleFunc("/api/checkin", s.guard(s.handleCheckin))
+	mux.HandleFunc("/api/prepare", s.guard(s.handlePrepare))
+	mux.HandleFunc("/api/llm", s.guard(s.handleLLM))
+	mux.HandleFunc("/api/llm/test", s.guard(s.handleLLMTest))
 	mux.HandleFunc("/api/restore", s.guard(s.handleRestore))
 	mux.HandleFunc("/api/import", s.guard(s.handleImport))
 	mux.HandleFunc("/api/compare", s.guard(s.handleCompare))
@@ -136,11 +138,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		cancel()
 	}
 	st := s.app.Status()
-	_, hasOffice := render.FindSoffice()
 	writeJSON(w, 200, map[string]any{
 		"ok":         true,
-		"pdf":        hasOffice,
-		"pdfBlocked": s.app.PDFBlocked(),
 		"active":     st.Active,
 		"shardMB":    float64(st.ShardBytes) / (1 << 20),
 		"usedMB":     float64(st.UsedBytes) / (1 << 20),
@@ -393,22 +392,6 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "pending": s.app.Status().Pending})
 }
 
-func (s *Server) handlePDF(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	pdf, available, err := s.app.PDFVersion(q.Get("path"), q.Get("version"))
-	if !available {
-		writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "未安装 LibreOffice，改用内置排版预览"})
-		return
-	}
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/pdf")
-	w.Header().Set("Content-Disposition", "inline; filename=preview.pdf")
-	w.Write(pdf)
-}
-
 func (s *Server) handleRender(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	html, err := s.app.RenderVersion(q.Get("path"), q.Get("version"))
@@ -489,12 +472,28 @@ func (s *Server) handleCheckin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Paths []string `json:"paths"`
 		Note  string   `json:"note"`
+		Files []struct {
+			Path string `json:"path"`
+			Note string `json:"note"`
+		} `json:"files"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		fail(w, err)
 		return
 	}
-	vs, err := s.app.Checkin(req.Paths, req.Note)
+	var vs []store.Version
+	var err error
+	if len(req.Files) > 0 {
+		paths := make([]string, 0, len(req.Files))
+		notes := make(map[string]string, len(req.Files))
+		for _, f := range req.Files {
+			paths = append(paths, f.Path)
+			notes[f.Path] = f.Note
+		}
+		vs, err = s.app.CheckinNotes(paths, notes)
+	} else {
+		vs, err = s.app.Checkin(req.Paths, req.Note)
+	}
 	if err != nil {
 		fail(w, err)
 		return
@@ -510,6 +509,59 @@ func (s *Server) handleCheckin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "saved": msgs})
+}
+
+func (s *Server) handlePrepare(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Paths []string `json:"paths"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, err)
+		return
+	}
+	props, err := s.app.Prepare(req.Paths)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "proposals": props})
+}
+
+func (s *Server) handleLLM(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		writeJSON(w, 200, map[string]any{"ok": true, "llm": s.app.LLMStatus()})
+		return
+	}
+	var req struct {
+		Base  string `json:"base"`
+		Model string `json:"model"`
+		Key   string `json:"key"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, err)
+		return
+	}
+	if err := s.app.SetLLM(req.Base, req.Model, req.Key); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "llm": s.app.LLMStatus()})
+}
+
+func (s *Server) handleLLMTest(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Base  string `json:"base"`
+		Model string `json:"model"`
+		Key   string `json:"key"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	if err := s.app.TestLLMConfig(ctx, req.Base, req.Model, req.Key); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {

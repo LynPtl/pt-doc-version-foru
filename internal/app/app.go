@@ -110,6 +110,7 @@ type App struct {
 	token       string
 	tokenSource string
 	notes       note.Generator
+	settings    appSettings
 }
 
 // Init 在工作目录上建立第一个分片仓与本地状态。
@@ -149,7 +150,7 @@ func Init(root string, o Options) (*App, error) {
 		st.Username = o.Username
 	}
 
-	a := &App{root: abs, st: st, repos: map[string]*store.Repo{}, api: o.API, token: o.Token, notes: o.Notes}
+	a := &App{root: abs, st: st, repos: map[string]*store.Repo{}, api: o.API, token: o.Token, notes: o.Notes, settings: loadSettings(abs)}
 	if o.Token != "" {
 		a.tokenSource = "provided"
 	} else {
@@ -163,7 +164,7 @@ func Init(root string, o Options) (*App, error) {
 		}
 	}
 	if a.notes == nil {
-		a.notes = generatorFromEnv()
+		a.notes = generatorFromSettings(a)
 	}
 
 	joined := false
@@ -254,7 +255,8 @@ func Open(root string) (*App, error) {
 			tokenSource = "none"
 		}
 	}
-	a := &App{root: abs, st: st, repos: map[string]*store.Repo{}, token: token, notes: generatorFromEnv(), tokenSource: tokenSource}
+	a := &App{root: abs, st: st, repos: map[string]*store.Repo{}, token: token, tokenSource: tokenSource, settings: loadSettings(abs)}
+	a.notes = generatorFromSettings(a)
 	if st.Provider == "gitee" && a.token != "" {
 		a.api = remote.NewGitee(st.Username, a.token)
 	}
@@ -373,26 +375,16 @@ func (a *App) gen() note.Generator {
 	return note.Rule{}
 }
 
-// generatorFromEnv 允许用环境变量接入 OpenAI 兼容接口。
-// 未配置则返回 nil，由 gen() 回落到规则说明。
-func generatorFromEnv() note.Generator {
-	base := os.Getenv("DOCVAULT_LLM_BASE")
-	model := os.Getenv("DOCVAULT_LLM_MODEL")
-	if base == "" || model == "" {
-		return nil
-	}
-	return &note.OpenAI{BaseURL: base, Key: os.Getenv("DOCVAULT_LLM_KEY"), Model: model}
-}
-
 // Proposal 是一条待确认的版本说明。
 type Proposal struct {
-	Path        string
-	Note        string
-	Added       int
-	Removed     int
-	Modified    int
-	First       bool // 首次存档，没有可比较的上一版
-	Unsupported bool // 该类型无法比对内容
+	Path        string `json:"path"`
+	Note        string `json:"note"`
+	Added       int    `json:"added"`
+	Removed     int    `json:"removed"`
+	Modified    int    `json:"modified"`
+	First       bool   `json:"first"`       // 首次存档，没有可比较的上一版
+	Unsupported bool   `json:"unsupported"` // 该类型无法比对内容
+	Fallback    bool   `json:"fallback"`    // 配了模型但调用失败，本次用了规则
 }
 
 // Prepare 计算每个文件的段落差异并预填说明，供用户确认后再存档。
@@ -444,13 +436,16 @@ func (a *App) Prepare(paths []string) ([]Proposal, error) {
 	}
 
 	if len(files) > 0 {
+		fallback := false
 		notes, err := a.gen().Generate(context.Background(), files)
 		if err != nil {
 			// 模型不可用时退回规则说明，绝不因为写不出说明就存不了档
 			notes, _ = note.Rule{}.Generate(context.Background(), files)
+			fallback = true
 		}
 		for i, idx := range pending {
 			proposals[idx].Note = notes[i]
+			proposals[idx].Fallback = fallback
 			if proposals[idx].First {
 				proposals[idx].Note = "首次存档"
 			}
@@ -500,6 +495,41 @@ func (a *App) Checkin(paths []string, note string) ([]store.Version, error) {
 		return nil, err
 	}
 	return a.checkinResolved(rel, note)
+}
+
+// CheckinNotes 逐文件提交，每个文件用自己确认过的说明。
+func (a *App) CheckinNotes(paths []string, notes map[string]string) ([]store.Version, error) {
+	if unlock, err := a.lock(); err == nil {
+		defer unlock()
+	} else {
+		return nil, err
+	}
+	if len(paths) == 0 {
+		return nil, errors.New("请指定要存档的文件")
+	}
+	rel, err := a.relAll(paths)
+	if err != nil {
+		return nil, err
+	}
+	var out []store.Version
+	for _, p := range rel {
+		n := strings.TrimSpace(notes[p])
+		if n == "" {
+			n = "存档"
+		}
+		vs, err := a.checkinResolved([]string{p}, n)
+		if errors.Is(err, store.ErrNoChange) {
+			continue
+		}
+		if err != nil {
+			return out, err
+		}
+		out = append(out, vs...)
+	}
+	if len(out) == 0 {
+		return nil, store.ErrNoChange
+	}
+	return out, nil
 }
 
 // checkinResolved 接收已规范化的相对路径。

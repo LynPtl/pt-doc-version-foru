@@ -1,7 +1,6 @@
 ﻿param([string]$Version = "dev")
 
-# 把可下载的东西打成一个 zip：exe + 安装/卸载脚本 + 手册。
-# 和 CI 里跑的是同一份，本地也能出一样的包。
+# 把可下载的东西打成一个 zip：exe + 启动脚本 + 手册。
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -17,7 +16,7 @@ $env:GOARCH = "amd64"
 go build -trimpath -ldflags "-s -w" -o (Join-Path $dist "docvault.exe") ./cmd/docvault
 if ($LASTEXITCODE -ne 0) { throw "构建失败" }
 
-$files = @("安装.bat", "install.ps1", "卸载.bat", "uninstall.ps1", "安装预览引擎.bat", "README.md")
+$files = @("启动.bat", "README.md")
 foreach ($f in $files) { Copy-Item $f $dist }
 Copy-Item "docs\使用手册.md" $dist
 Copy-Item "docs\沙箱测试.md" $dist
@@ -28,14 +27,15 @@ $readme = @"
 第一次用，按这三步：
 
 1. 把这个文件夹整个解压到随便哪里（比如桌面、D:\工具）。
-2. 双击「安装.bat」，按提示回车。它只写配置文件，不改你的文档。
-3. 打开（或重启）助手，说一句：帮我配置文档存档。
+2. 双击「启动.bat」，浏览器会打开本机页面。
+3. 页面里点「存档」；说明可以改，确认后就是新版本。
 
-要备份到 Gitee 的话，需要公司管理员先给一串令牌，见《使用手册》开头。
+默认纯本地，不联网、不调模型。想要更好的说明，在页面「设置」里填一个
+OpenAI 兼容端点（云端或本地都行）；不填也能用。
 
-卸载：双击「卸载.bat」，会先问你，再删配置。
+要备份到 Gitee 的话，需要一串私人令牌，见《使用手册》开头。
 
-这个文件夹不能删——助手是通过这里的 docvault.exe 干活的。
+这个文件夹不能删——页面和历史都靠这里的 docvault.exe。
 "@
 Set-Content -Path (Join-Path $dist "先看我.txt") -Value $readme -Encoding utf8
 

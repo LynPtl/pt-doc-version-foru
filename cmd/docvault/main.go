@@ -18,14 +18,12 @@ import (
 
 	"path/filepath"
 
-	"pt-doc-version-foru/internal/install"
 	"pt-doc-version-foru/internal/mcp"
 	"pt-doc-version-foru/internal/sandbox"
 	"pt-doc-version-foru/internal/ui"
 
 	"pt-doc-version-foru/internal/app"
 	"pt-doc-version-foru/internal/remote"
-	"pt-doc-version-foru/internal/render"
 	"pt-doc-version-foru/internal/store"
 )
 
@@ -66,16 +64,12 @@ func main() {
 		err = cmdMCP(os.Args[2:])
 	case "config":
 		err = cmdConfig(os.Args[2:])
-	case "office":
-		err = cmdOffice(os.Args[2:])
+	case "llm":
+		err = cmdLLM(os.Args[2:])
 	case "ui":
 		err = cmdUI(os.Args[2:])
 	case "sandbox":
 		err = cmdSandbox(os.Args[2:])
-	case "uninstall":
-		err = cmdUninstall(os.Args[2:])
-	case "install":
-		err = cmdInstall(os.Args[2:])
 	case "doctor":
 		err = cmdDoctor(os.Args[2:])
 	case "archive":
@@ -111,11 +105,10 @@ func usage() {
   docvault mcp          （给 agent 调用的 stdio 服务）
   docvault ui [--port 8787] [--no-open]   （本机页面：文件、时间线、回滚；默认自动打开浏览器）
   docvault archive <导出目录>          （导出全部历史，自包含）
-  docvault install [--workspace 目录] [--dry-run] [--list]   （自动写 MCP 配置）
   docvault sandbox [--dir 目录]        （建一个可丢弃的演练环境）
-  docvault uninstall [--dry-run]       （从各助手配置里移除 docvault）
   docvault doctor                       （自检：是否配置好、容量、令牌）
   docvault config       （打印 MCP 客户端配置片段）
+  docvault llm [status|set|test|clear]  （可选模型：端点/模型/key）
 
 工作目录默认取环境变量 DOCVAULT_ROOT，未设置则用当前目录。
 远端基地址为空时只做本地版本库；每个分片仓推送到 <基地址>/<仓名>.git。
@@ -362,8 +355,11 @@ func cmdStatus(args []string) error {
 }
 
 func cmdMCP(args []string) error {
-	// 未配置也要能启动：先由 agent 引导完成配置，再解锁全部工具。
-	return mcp.ServeLazy(root(), os.Stdin, os.Stdout)
+	a, err := app.Open(root())
+	if err != nil {
+		return fmt.Errorf("工作目录还没初始化（先运行 docvault init）：%w", err)
+	}
+	return mcp.Serve(a, os.Stdin, os.Stdout)
 }
 
 func cmdArchive(args []string) error {
@@ -421,6 +417,54 @@ func openBrowser(url string) {
 		cmd = exec.Command("xdg-open", url)
 	}
 	_ = cmd.Start()
+}
+
+func cmdLLM(args []string) error {
+	pos, opts := splitArgs(args)
+	sub := "status"
+	if len(pos) > 0 {
+		sub = pos[0]
+	}
+	a, err := app.Open(root())
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "status":
+		st := a.LLMStatus()
+		if st["configured"] == true {
+			hasKey := "无"
+			if st["hasKey"] == true {
+				hasKey = "已保存"
+			}
+			fmt.Printf("端点：%v\n模型：%v\nKey：%s\n来源：%v\n", st["base"], st["model"], hasKey, st["source"])
+		} else {
+			fmt.Println("当前：纯本地规则（不调模型）")
+		}
+		return nil
+	case "set":
+		if err := a.SetLLM(opts["base"], opts["model"], opts["key"]); err != nil {
+			return err
+		}
+		fmt.Println("已保存。用 docvault llm test 验证连接。")
+		return nil
+	case "test":
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := a.TestLLM(ctx); err != nil {
+			return err
+		}
+		fmt.Println("连接成功。")
+		return nil
+	case "clear":
+		if err := a.SetLLM("", "", ""); err != nil {
+			return err
+		}
+		fmt.Println("已清除，回到纯本地规则。")
+		return nil
+	default:
+		return errors.New("用法：docvault llm [status|set --base ... --model ... [--key ...]|test|clear]")
+	}
 }
 
 func cmdConfig(args []string) error {
@@ -658,29 +702,6 @@ func cmdMerge(args []string) error {
 	return nil
 }
 
-func cmdUninstall(args []string) error {
-	_, opts := splitArgs(args)
-	_, dry := opts["dry-run"]
-	results, err := install.Remove(dry)
-	if err != nil {
-		return err
-	}
-	n := 0
-	for _, r := range results {
-		if r.Changed {
-			fmt.Printf("✓ %s：%s\n  %s\n", r.Client, r.Note, r.Path)
-			n++
-		} else {
-			fmt.Printf("· %s：%s\n", r.Client, r.Note)
-		}
-	}
-	if n == 0 && !dry {
-		fmt.Println("没有找到需要移除的 docvault 配置。")
-	}
-	fmt.Println("\n文档和本地历史没有被删除；要删除工作目录请手动删除对应文件夹。")
-	return nil
-}
-
 func cmdDoctor(args []string) error {
 	r := root()
 	a, err := app.Open(r)
@@ -703,78 +724,8 @@ func cmdDoctor(args []string) error {
 	default:
 		fmt.Println("令牌：未设置（本机存档可用；接 Gitee 需要）")
 	}
-	if exe, ok := render.FindSoffice(); ok {
-		fmt.Printf("预览引擎：LibreOffice（%s）\n", exe)
-	} else {
-		fmt.Println("预览引擎：内置 HTML（未检测到 LibreOffice；装它会得到更接近原稿的排版）")
-	}
 	fmt.Printf("已登记文件：%d 个\n", a.Files())
 	fmt.Println("状态：可以正常使用")
-	return nil
-}
-
-func cmdInstall(args []string) error {
-	_, opts := splitArgs(args)
-	if _, ok := opts["list"]; ok {
-		d := install.Detected()
-		if len(d) == 0 {
-			fmt.Println("没有检测到已安装的助手配置。")
-			return nil
-		}
-		fmt.Println("检测到：")
-		for _, s := range d {
-			fmt.Println("  " + s)
-		}
-		return nil
-	}
-
-	ws := opts["workspace"]
-	if ws == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return errors.New("请用 --workspace 指定文档文件夹")
-		}
-		ws = filepath.Join(home, "Documents", "我的文档")
-	}
-	if err := os.MkdirAll(ws, 0o755); err != nil {
-		return err
-	}
-
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	_, dry := opts["dry-run"]
-
-	results, err := install.Install(exe, ws, dry)
-	if err != nil {
-		return err
-	}
-	installed := 0
-	for _, r := range results {
-		if r.Changed {
-			fmt.Printf("✓ %s：%s\n  %s\n", r.Client, r.Note, r.Path)
-			installed++
-		} else if r.Note == "未安装，跳过" {
-			fmt.Printf("· %s：%s\n", r.Client, r.Note)
-		} else {
-			fmt.Printf("✓ %s：%s\n", r.Client, r.Note)
-		}
-	}
-
-	if installed == 0 && len(results) == 0 {
-		p, err := install.WriteHandoff(exe, ws)
-		if err != nil {
-			return err
-		}
-		fmt.Println("没有检测到可直接写入的助手。已生成配置文件：")
-		fmt.Println("  " + p)
-		fmt.Println("请把它交给 IT 贴进助手的 MCP 设置（只需一次）。")
-		return nil
-	}
-
-	fmt.Printf("\n文档文件夹：%s\n", ws)
-	fmt.Println("接下来：打开（或重启）助手，说「帮我配置文档存档」。")
 	return nil
 }
 
@@ -800,160 +751,5 @@ func cmdSandbox(args []string) error {
 	fmt.Println()
 	fmt.Printf("重置：docvault sandbox --dir %s\n", dir)
 	fmt.Printf("删除：rmdir /s /q %s\n", dir)
-	return nil
-}
-
-const libreOfficeURL = "https://www.libreoffice.org/download/download-libreoffice/"
-
-// installOfficeFromMirror 从国内镜像下载 msi 并安装（比 winget 用的官方站快一个数量级）。
-func installOfficeFromMirror() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
-	defer cancel()
-
-	fmt.Println("查询镜像上的最新版本…")
-	ver, err := render.LatestMirrorVersion(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("查不到版本：%w", err)
-	}
-	fmt.Printf("最新稳定版：%s\n", ver)
-
-	dest := filepath.Join(os.TempDir(), "LibreOffice_"+ver+"_Win_x86-64.msi")
-	var lastErr error
-	for _, u := range render.MirrorCandidates(ver) {
-		fmt.Printf("下载：%s\n", u)
-		start := time.Now()
-		n, derr := render.Download(ctx, nil, u, dest, func(done, total int64) {
-			if total > 0 {
-				fmt.Printf("\r  %3.0f%%  %.1f / %.1f MB",
-					float64(done)*100/float64(total), float64(done)/(1<<20), float64(total)/(1<<20))
-			}
-		})
-		if derr == nil {
-			fmt.Printf("\r  完成：%.1f MB，用时 %s\n", float64(n)/(1<<20), time.Since(start).Round(time.Second))
-			lastErr = nil
-			break
-		}
-		lastErr = derr
-		fmt.Println("\n  这个镜像失败，换下一个")
-	}
-	if lastErr != nil {
-		return lastErr
-	}
-
-	fmt.Println("开始安装（会弹管理员确认；装完这个窗口才有结果）…")
-	cmd := exec.Command("msiexec", "/i", dest, "/passive", "/norestart")
-	if err := cmd.Run(); err != nil {
-		fmt.Println("安装没完成：" + err.Error())
-		fmt.Println("安装包已经下载好了，可以手动双击：")
-		fmt.Println("  " + dest)
-		return fmt.Errorf("msiexec: %w", err)
-	}
-	if p, found := render.FindSoffice(); found {
-		fmt.Println("安装完成：" + p)
-		fmt.Println("重开助手（或 /mcp reload），预览就会切换到 PDF 模式。")
-	} else {
-		fmt.Println("安装命令执行完了，但暂未检测到 soffice；重启终端后再运行 docvault office --check。")
-	}
-	return nil
-}
-
-func cmdOffice(args []string) error {
-	_, opts := splitArgs(args)
-
-	if _, ok := opts["check"]; ok {
-		p, found := render.FindSoffice()
-		if !found {
-			return errors.New("未安装 LibreOffice（预览将使用内置排版）")
-		}
-		// 只看文件在不在不够：引擎装了也可能打不开文档，这里真转一次。
-		if err := render.CheckSoffice(p); err != nil {
-			fmt.Println("已安装：" + p)
-			fmt.Println("但转换不通：" + err.Error())
-			fmt.Println("预览会自动退回内置排版；可以重装一次：docvault office --install")
-			return errors.New("预览引擎装了但用不了")
-		}
-		fmt.Println("已安装且可用：" + p)
-		return nil
-	}
-
-	if _, ok := opts["open"]; ok {
-		openBrowser(libreOfficeURL)
-		fmt.Println("已在浏览器打开下载页：" + libreOfficeURL)
-		return nil
-	}
-
-	if _, ok := opts["plan"]; ok {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		ver, err := render.LatestMirrorVersion(ctx, nil)
-		if err != nil {
-			return err
-		}
-		fmt.Println("镜像上的最新稳定版：" + ver)
-		for _, u := range render.MirrorCandidates(ver) {
-			fmt.Println("  " + u)
-		}
-		return nil
-	}
-
-	if _, ok := opts["install"]; ok {
-		if p, found := render.FindSoffice(); found {
-			fmt.Println("已经装了：" + p)
-			return nil
-		}
-		_, forceWinget := opts["winget"]
-		_, forceMirror := opts["mirror"]
-		if !forceWinget {
-			if err := installOfficeFromMirror(); err == nil {
-				return nil
-			} else {
-				fmt.Println("镜像下载/安装失败：" + err.Error())
-				if forceMirror {
-					return nil
-				}
-				fmt.Println("改用 winget 再试一次…")
-			}
-		}
-		winget, err := exec.LookPath("winget")
-		if err != nil {
-			fmt.Println("这台机器没有 winget，改用下载安装：")
-			fmt.Println("  " + libreOfficeURL)
-			openBrowser(libreOfficeURL)
-			return nil
-		}
-		fmt.Println("正在通过 winget 安装 LibreOffice（约 350 MB，可能需要几分钟并弹出管理员确认）…")
-		cmd := exec.Command(winget, "install", "--id", "TheDocumentFoundation.LibreOffice",
-			"-e", "--silent", "--accept-package-agreements", "--accept-source-agreements")
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
-			fmt.Println("winget 安装失败：" + err.Error())
-			fmt.Println("可以手动下载：" + libreOfficeURL)
-			return nil
-		}
-		if p, found := render.FindSoffice(); found {
-			fmt.Println("安装完成：" + p)
-			fmt.Println("重开一次助手（或 /mcp reload），预览就会切换到 PDF 模式。")
-		} else {
-			fmt.Println("安装命令执行完了，但还没检测到 soffice；可能刚装完需要重开终端，或安装到了非默认位置。")
-			fmt.Println("可以用 DOCVAULT_SOFFICE 指定路径。")
-		}
-		return nil
-	}
-
-	// 状态 + 说明
-	if p, found := render.FindSoffice(); found {
-		fmt.Println("预览引擎：LibreOffice（" + p + "）")
-		fmt.Println("Excel/PPT/Word 的预览会渲染成 PDF，分页、页眉页脚、图表都能还原。")
-		return nil
-	}
-	fmt.Println("预览引擎：内置 HTML（未检测到 LibreOffice）")
-	fmt.Println("内置引擎能显示标题、加粗、表格、图片，但没有分页/页眉页脚/图表等精确排版。")
-	fmt.Println()
-	fmt.Println("装 LibreOffice（约 350 MB，一次性）：")
-	fmt.Println("  docvault office --install   自动装（默认走国内镜像，比 winget 快约 10 倍）")
-	fmt.Println("  docvault office --open      打开官方下载页手动装")
-	fmt.Println("  docvault office --plan      只看镜像版本与下载地址")
-	fmt.Println("装完用 docvault office --check 验证。")
 	return nil
 }

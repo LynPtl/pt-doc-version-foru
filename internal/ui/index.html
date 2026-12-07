@@ -122,6 +122,24 @@
   .docview .doc-img-note { color: #888; font-size: 13px; }
   .docview .doc-pre { white-space: pre-wrap; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
   .docview .doc-tab { display: inline-block; width: 2em; }
+  dialog { border: 1px solid var(--border); border-radius: 10px; background: var(--panel); color: var(--fg);
+           padding: 0; width: min(720px, 92vw); max-height: 86vh; }
+  dialog::backdrop { background: rgba(0,0,0,.35); }
+  .dlg-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+  .dlg-head h2 { font-size: 15px; margin: 0; flex: 1; }
+  .dlg-body { padding: 14px 16px; overflow: auto; max-height: 62vh; }
+  .dlg-foot { display: flex; gap: 8px; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--border); }
+  dialog label { display: block; margin: 12px 0 4px; color: var(--muted); font-size: 13px; }
+  dialog input, dialog textarea { width: 100%; font: inherit; padding: 6px 8px; border: 1px solid var(--border);
+           border-radius: 6px; background: var(--bg); color: var(--fg); }
+  dialog textarea { resize: vertical; }
+  .dlg-note { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+  .llm-state { margin-top: 12px; font-size: 13px; color: var(--muted); }
+  .prop { border-bottom: 1px solid var(--border); padding: 10px 0; }
+  .prop:last-child { border-bottom: 0; }
+  .prop .phead { display: flex; gap: 8px; align-items: baseline; margin-bottom: 6px; }
+  .prop .phead .p { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .prop .phead .st { color: var(--muted); font-size: 12px; }
 </style>
 </head>
 <body>
@@ -131,8 +149,8 @@
   <span class="meta" id="dirty"></span>
   <span class="meta" id="pullerr" style="color:var(--warn)"></span>
   <span class="spacer"></span>
-  <button id="save-agent" class="primary" title="复制一段指令，粘贴到助手对话框">让助手存档</button>
-  <button id="save-all">直接存档</button>
+  <button id="settings-btn" title="可选：接入 OpenAI 兼容模型">设置</button>
+  <button id="save-all">存档</button>
   <button id="sync-btn" title="把还没上传的版本推到 Gitee" style="display:none">上传未同步</button>
   <button id="refresh">刷新</button>
 </header>
@@ -167,42 +185,39 @@
 <button id="top-btn" title="回到顶部">↑</button>
 <div class="toast" id="toast"></div>
 
+<dialog id="settings-dialog">
+  <div class="dlg-head"><h2>模型（可选）</h2><button data-close>关闭</button></div>
+  <div class="dlg-body">
+    <p class="dlg-note">留空就是纯本地：规则说明、关键词检索，不上传任何内容。填了才会把段落差异发到该地址；不发送整份文件。</p>
+    <label>端点地址（Base URL）</label>
+    <input id="llm-base" type="text" placeholder="https://api.deepseek.com/v1 或 http://127.0.0.1:11434/v1">
+    <label>模型名</label>
+    <input id="llm-model" type="text" placeholder="deepseek-chat / qwen2.5:7b">
+    <label>API Key（可空）</label>
+    <input id="llm-key" type="password" placeholder="留空表示不修改已保存的 key">
+    <div class="llm-state" id="llm-state"></div>
+  </div>
+  <div class="dlg-foot">
+    <button id="llm-test">测试连接</button>
+    <button id="llm-save" class="primary">保存</button>
+  </div>
+</dialog>
+
+<dialog id="save-dialog">
+  <div class="dlg-head"><h2>存档</h2><button data-close>关闭</button></div>
+  <div class="dlg-body" id="save-body"></div>
+  <div class="dlg-foot">
+    <button data-close>取消</button>
+    <button id="save-confirm" class="primary">存档</button>
+  </div>
+</dialog>
+
+
 <script>
 const key = new URLSearchParams(location.search).get("k") || "";
 let current = null;
 let view = "history";        // history / preview / diff / lines / compare
 let lastStamp = null;
-let capPDF = false;
-let pdfBlocked = false;
-let previewAsPDF = true;
-let lastPdfURL = null;
-
-async function copyPrompt(text, label) {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast("已复制" + (label ? "：" + label : "") + "，去助手粘贴即可");
-    return true;
-  } catch (e) { /* 回退到 execCommand */ }
-  const ta = document.createElement("textarea");
-  ta.value = text;
-  ta.style.position = "fixed";
-  ta.style.opacity = "0";
-  document.body.appendChild(ta);
-  ta.select();
-  let ok = false;
-  try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
-  ta.remove();
-  if (ok) { toast("已复制，去助手粘贴即可"); return true; }
-  toast("浏览器不让复制，请手动选中这段文字：" + text.slice(0, 60) + "…", true);
-  return false;
-}
-
-function checkinPrompt(paths) {
-  return "请用 docvault 的 checkin 工具存档下面这些文件，" +
-    "版本说明按文件里的实际改动写（一句话、业务语言，不要照抄文件名，不要写「修改了文件」这种空话）。" +
-    "拿不准改了什么就先调用 preview_version 看上一版再写说明。\n" +
-    paths.map(p => "- " + p).join("\n");
-}
 
 async function apiForm(path, formData) {
   const r = await fetch(path, { method: "POST", body: formData, headers: { "X-Docvault-Key": key } });
@@ -232,6 +247,114 @@ function toast(msg, isErr) {
   t._h = setTimeout(() => { t.className = "toast"; }, 3200);
 }
 
+document.querySelectorAll("dialog [data-close]").forEach(b => {
+  b.onclick = () => b.closest("dialog").close();
+});
+
+function llmFields() {
+  return {
+    base: document.getElementById("llm-base").value.trim(),
+    model: document.getElementById("llm-model").value.trim(),
+    key: document.getElementById("llm-key").value,
+  };
+}
+
+function llmStateText(llm) {
+  if (!llm.configured) return "当前：纯本地规则（不调模型）";
+  const src = llm.source === "env" ? "（环境变量）" : llm.source === "saved" ? "（已保存）" : "";
+  return "当前：已接 " + llm.base + " / " + llm.model + src + (llm.hasKey ? "" : "（无 key）");
+}
+
+async function openSettings() {
+  const { llm } = await api("/api/llm");
+  document.getElementById("llm-base").value = llm.base || "";
+  document.getElementById("llm-model").value = llm.model || "";
+  document.getElementById("llm-key").value = "";
+  document.getElementById("llm-state").textContent = llmStateText(llm);
+  document.getElementById("settings-dialog").showModal();
+}
+
+async function testLLM() {
+  const btn = document.getElementById("llm-test");
+  const state = document.getElementById("llm-state");
+  btn.disabled = true;
+  state.textContent = "正在测试…";
+  try {
+    await api("/api/llm/test", llmFields());
+    state.textContent = "连接成功。";
+  } catch (e) {
+    state.textContent = "连接失败：" + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function saveLLM() {
+  try {
+    const { llm } = await api("/api/llm", llmFields());
+    document.getElementById("llm-key").value = "";
+    document.getElementById("llm-state").textContent = llmStateText(llm);
+    toast(llm.configured ? "已保存；点「测试连接」确认端点可用" : "已保存：纯本地规则");
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function propStat(p) {
+  if (p.unsupported) return "只存版本";
+  if (p.first) return "首次存档";
+  const bits = [];
+  if (p.added) bits.push("新增 " + p.added);
+  if (p.removed) bits.push("删除 " + p.removed);
+  if (p.modified) bits.push("修改 " + p.modified);
+  return bits.join(" · ") || "内容无变化";
+}
+
+async function openSaveDialog() {
+  const { docs } = await api("/api/docs?changed=1");
+  const paths = docs.filter(d => d.changed).map(d => d.path);
+  if (!paths.length) {
+    // 没有新改动，但可能有没上传的提交：顺手推一次
+    await syncNow();
+    return;
+  }
+  const { proposals } = await api("/api/prepare", { paths });
+  const body = document.getElementById("save-body");
+  const warn = proposals.some(p => p.fallback)
+    ? '<div class="dlg-note">模型不可用，本次说明由本地规则生成；可以先直接存档，或到「设置」检查端点。</div>'
+    : "";
+  body.innerHTML = warn + proposals.map((p, i) => {
+    const note = p.unsupported
+      ? '<div class="dlg-note">这类文件只存版本，不生成说明。</div>'
+      : `<textarea rows="2" data-note="${i}">${esc(p.note || "")}</textarea>`;
+    return `<div class="prop"><div class="phead"><span class="p">${esc(p.path)}</span>` +
+      `<span class="st">${propStat(p)}</span></div>${note}</div>`;
+  }).join("");
+  body.dataset.proposals = JSON.stringify(proposals);
+  document.getElementById("save-dialog").showModal();
+}
+
+document.getElementById("settings-btn").onclick = () => openSettings().catch(e => toast(e.message, true));
+document.getElementById("llm-test").onclick = testLLM;
+document.getElementById("llm-save").onclick = saveLLM;
+
+document.getElementById("save-confirm").onclick = async () => {
+  const proposals = JSON.parse(document.getElementById("save-body").dataset.proposals || "[]");
+  const files = proposals.map((p, i) => {
+    const ta = document.querySelector(`[data-note="${i}"]`);
+    return { path: p.path, note: ta ? ta.value : "" };
+  });
+  if (!files.length) return;
+  try {
+    const r = await api("/api/checkin", { files });
+    toast(r.saved.join("；"));
+    document.getElementById("save-dialog").close();
+    await refresh();
+  } catch (e) {
+    toast(e.message, true);
+  }
+};
+
 async function loadStatus() {
   const s = await api("/api/status");
   const fmt = (mb) => mb >= 1024 ? (mb / 1024).toFixed(2).replace(/\.00$/, "") + " GB" : mb.toFixed(1) + " MB";
@@ -257,8 +380,6 @@ async function loadStatus() {
     pullErr.textContent = s.pullError ? "⚠ 远端有未合并的改动" : "";
     pullErr.title = s.pullError || "";
   }
-  capPDF = !!s.pdf && !s.pdfBlocked;
-  pdfBlocked = !!s.pdfBlocked;
   const syncBtn = document.getElementById("sync-btn");
   if (syncBtn) syncBtn.style.display = s.pending ? "" : "none";
   return s;
@@ -560,32 +681,9 @@ async function showPreview(path, v, prevHash) {
     } catch (e) { /* 退回文本 */ }
   }
 
-  const pdfUrl = "/api/pdf?k=" + encodeURIComponent(key) +
-    "&path=" + encodeURIComponent(path) + "&version=" + encodeURIComponent(v.hash);
-
-  let pdfBlobURL = null;
-  if (!pv.unsupported && capPDF && previewAsPDF) {
-    // 先取回 PDF 再判断：转换失败就退回 HTML，避免 iframe 里显示报错文本
-    try {
-      const resp = await fetch(pdfUrl);
-      if (resp.ok && (resp.headers.get("content-type") || "").includes("pdf")) {
-        pdfBlobURL = URL.createObjectURL(await resp.blob());
-      } else {
-        // 引擎不可用：本次会话别再去要 PDF，提示也换成对应的那句。
-        capPDF = false;
-        pdfBlocked = true;
-      }
-    } catch (e) {
-      capPDF = false;
-      pdfBlocked = true;
-    }
-  }
-
   let body;
   if (pv.unsupported) {
     body = '<div class="hint">这类文件只能下载后用 Word 打开，页面无法显示内容。</div>';
-  } else if (pdfBlobURL) {
-    body = `<iframe class="docpdf" src="${pdfBlobURL}" title="PDF 预览"></iframe>`;
   } else if (rendered) {
     body = '<div class="docview">' + rendered + "</div>";
   } else {
@@ -593,24 +691,11 @@ async function showPreview(path, v, prevHash) {
     if (pv.truncated) body += '<div class="hint">内容较长，只显示前 300 段。</div>';
   }
 
-  if (!capPDF && !pv.unsupported) {
-    body += pdfBlocked
-      ? '<div class="hint">预览引擎上次转换卡住了，这段时间先用内置排版（10 分钟后自动重试）。' +
-        '要彻底修好，让 IT 运行 docvault office --check 看具体原因。</div>'
-      : '<div class="hint">当前是内置排版预览。装了 LibreOffice 之后会渲染成 PDF' +
-        '（分页、页眉页脚、图表都能还原），一次性约 350 MB：让 IT 运行 docvault office --install。</div>';
-  }
-
-  if (lastPdfURL) { URL.revokeObjectURL(lastPdfURL); lastPdfURL = null; }
-  if (pdfBlobURL) lastPdfURL = pdfBlobURL;
-
   box.innerHTML = `<h2>${esc(path)} · ${esc(v.time)}</h2>
     <div class="hint">${esc(v.note || "（无说明）")} · ${kb} KB · ${esc(v.short)}</div>
     <div class="bar">
       <button id="dl" class="primary">下载这一版</button>
       ${prevHash ? '<button id="diff-prev">与上一版对比</button>' : ""}
-      ${capPDF ? '<button id="toggle-view"></button>' : ""}
-      <button id="explain">让助手解释这版</button>
       <button id="back">返回历史</button>
     </div>
     ${body}`;
@@ -620,15 +705,6 @@ async function showPreview(path, v, prevHash) {
       "&path=" + encodeURIComponent(path) + "&version=" + encodeURIComponent(v.hash);
   };
   document.getElementById("back").onclick = () => selectFile(path);
-  document.getElementById("explain").onclick = () => copyPrompt(
-    "请说明 docvault 里 " + path + " 第 " + v.hash.slice(0, 7) +
-    " 版相比上一版到底改了什么，用三句话以内的业务语言，不要提文件名和版本号。",
-    "解释指令");
-  if (capPDF) {
-    const t = document.getElementById("toggle-view");
-    t.textContent = previewAsPDF ? "看 HTML 版" : "看排版版";
-    t.onclick = () => { previewAsPDF = !previewAsPDF; showPreview(path, v, prevHash); };
-  }
   if (prevHash) {
     document.getElementById("diff-prev").onclick = () => showVersionDiff(path, prevHash, v.hash);
   }
@@ -835,14 +911,6 @@ async function showLines(path) {
         } catch (e) { toast(e.message, true); }
       };
 
-      const copyBtn = document.createElement("button");
-      copyBtn.textContent = "让助手对比";
-      copyBtn.onclick = () => copyPrompt(
-        "请对比 docvault 里 " + path + " 的主线稿和版本线 " + l.name +
-        "，按「只有我改 / 只有他改 / 两边都改」三类列出来，每类最多五段，最后提醒我合并这一步要我自己做。",
-        "对比指令");
-      el.appendChild(copyBtn);
-
       // 合并：浏览器的限制是拿不到路径，所以选文件后上传内容
       const mergeBtn = document.createElement("button");
       mergeBtn.textContent = "合并（选最终稿）";
@@ -954,29 +1022,7 @@ async function syncNow() {
 }
 document.getElementById("sync-btn").onclick = syncNow;
 
-document.getElementById("save-agent").onclick = async () => {
-  try {
-    const { docs } = await api("/api/docs?changed=1");
-    const paths = docs.filter(d => d.changed).map(d => d.path);
-    if (!paths.length) { toast("没有需要存档的改动"); return; }
-    await copyPrompt(checkinPrompt(paths), "存档指令");
-  } catch (e) { toast(e.message, true); }
-};
-
-document.getElementById("save-all").onclick = async () => {
-  try {
-    const { docs } = await api("/api/docs?changed=1");
-    const paths = docs.filter(d => d.changed).map(d => d.path);
-    if (!paths.length) {
-      // 没有新改动，但可能有没上传的提交：顺手推一次
-      await syncNow();
-      return;
-    }
-    const r = await api("/api/checkin", { paths });
-    toast(r.saved.join("；"));
-    await refresh();
-  } catch (e) { toast(e.message, true); }
-};
+document.getElementById("save-all").onclick = () => openSaveDialog().catch(e => toast(e.message, true));
 
 const detailEl = () => document.getElementById("detail");
 const topBtn = document.getElementById("top-btn");

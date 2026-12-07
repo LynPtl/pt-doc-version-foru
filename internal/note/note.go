@@ -133,6 +133,49 @@ const systemPrompt = `你在为一份办公文档写版本说明。
 2. 用业务语言，不出现文件名、段落编号、行号、diff 等字样；
 3. 只输出 JSON 字符串数组，顺序与输入一致，不要任何解释。`
 
+// Ping 发一条最小请求，确认端点、模型和 key 可用。
+func (o *OpenAI) Ping(ctx context.Context) error {
+	if o.HTTP == nil {
+		o.HTTP = &http.Client{Timeout: 20 * time.Second}
+	}
+	body, err := json.Marshal(chatRequest{
+		Model:       o.Model,
+		Temperature: 0,
+		Messages:    []message{{Role: "user", Content: "回复 OK"}},
+	})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(o.BaseURL, "/")+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if o.Key != "" {
+		req.Header.Set("Authorization", "Bearer "+o.Key)
+	}
+	resp, err := o.HTTP.Do(req)
+	if err != nil {
+		return fmt.Errorf("连不上：%w", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return fmt.Errorf("模型返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	var cr chatResponse
+	if err := json.Unmarshal(raw, &cr); err != nil {
+		return fmt.Errorf("响应不是 OpenAI 兼容格式: %w", err)
+	}
+	if len(cr.Choices) == 0 {
+		return errors.New("模型没有返回内容")
+	}
+	return nil
+}
+
 // Generate 调用模型生成说明。
 func (o *OpenAI) Generate(ctx context.Context, files []FileDiff) ([]string, error) {
 	if o.HTTP == nil {
@@ -168,7 +211,9 @@ func (o *OpenAI) Generate(ctx context.Context, files []FileDiff) ([]string, erro
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+o.Key)
+	if o.Key != "" {
+		req.Header.Set("Authorization", "Bearer "+o.Key)
+	}
 
 	resp, err := o.HTTP.Do(req)
 	if err != nil {

@@ -6,13 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
-	"strings"
 	"time"
 
 	"pt-doc-version-foru/internal/diff"
@@ -200,89 +197,6 @@ func (a *App) RenderVersion(path, version string) (string, error) {
 		return "", err
 	}
 	return render.Render(rp[0], content)
-}
-
-// PDFVersion 用 LibreOffice 把某版渲染成 PDF（高保真）。
-// 未安装时返回 ok=false，由调用方回落到内置 HTML 渲染。
-// 结果按内容哈希缓存，同一版本只转换一次。
-func (a *App) PDFVersion(path, version string) (pdf []byte, available bool, err error) {
-	soffice, ok := render.FindSoffice()
-	if !ok {
-		return nil, false, nil
-	}
-	content, err := a.VersionBytes(path, version)
-	if err != nil {
-		return nil, true, err
-	}
-
-	if until := a.pdfBlockedUntil(); time.Now().Before(until) {
-		mins := int(time.Until(until).Minutes()) + 1
-		return nil, true, fmt.Errorf("预览引擎上次转换卡住了，%d 分钟内不再重试（先用内置排版）", mins)
-	}
-
-	sum := sha256.Sum256(content)
-	cacheDir := filepath.Join(a.root, stateDir, "cache", "pdf")
-	cachePath := filepath.Join(cacheDir, hex.EncodeToString(sum[:])+".pdf")
-	if b, rerr := os.ReadFile(cachePath); rerr == nil && len(b) > 5 {
-		return b, true, nil
-	}
-
-	rp, err := a.relAll([]string{path})
-	if err != nil {
-		return nil, true, err
-	}
-	out, err := convertToPDF(soffice, rp[0], content)
-	if err != nil {
-		if errors.Is(err, render.ErrTimeout) {
-			a.blockPDF()
-		}
-		return nil, true, err
-	}
-	a.unblockPDF()
-	if err := os.MkdirAll(cacheDir, 0o755); err == nil {
-		_ = os.WriteFile(cachePath, out, 0o644)
-		pruneCache(cacheDir, 512<<20)
-	}
-	return out, true, nil
-}
-
-// convertToPDF 可在测试里替换。
-var convertToPDF = render.ConvertToPDF
-
-// pdfCooldown：引擎卡死之后，这段时间内不再尝试，免得用户每次预览都白等。
-const pdfCooldown = 10 * time.Minute
-
-func (a *App) pdfBlockFile() string {
-	return filepath.Join(a.root, stateDir, "cache", "pdf-unavailable")
-}
-
-func (a *App) pdfBlockedUntil() time.Time {
-	b, err := os.ReadFile(a.pdfBlockFile())
-	if err != nil {
-		return time.Time{}
-	}
-	n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-	if err != nil {
-		return time.Time{}
-	}
-	return time.Unix(n, 0)
-}
-
-// PDFBlocked 供页面判断要不要显示「引擎暂时不可用」。
-func (a *App) PDFBlocked() bool {
-	return time.Now().Before(a.pdfBlockedUntil())
-}
-
-func (a *App) blockPDF() {
-	if err := os.MkdirAll(filepath.Dir(a.pdfBlockFile()), 0o755); err != nil {
-		return
-	}
-	until := strconv.FormatInt(time.Now().Add(pdfCooldown).Unix(), 10)
-	_ = os.WriteFile(a.pdfBlockFile(), []byte(until), 0o644)
-}
-
-func (a *App) unblockPDF() {
-	_ = os.Remove(a.pdfBlockFile())
 }
 
 // pruneCache 把缓存控制在给定大小内（按修改时间淘汰最旧的）。

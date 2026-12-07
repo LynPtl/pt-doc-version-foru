@@ -195,15 +195,6 @@ func TestInitializeCarriesGitSafetyInstructions(t *testing.T) {
 	}
 }
 
-// get_started 也要带上同样的警告（未配置和已配置两种状态）。
-func TestGetStartedWarnsAboutGit(t *testing.T) {
-	s := newSetup(t)
-	res := run(t, s, call("get_started", map[string]any{}))
-	if !strings.Contains(res[0].Result.Content[0].Text, "git clean") {
-		t.Fatalf("unconfigured get_started lacks warning:\n%s", res[0].Result.Content[0].Text)
-	}
-}
-
 func runRaw(t *testing.T, s *Server, msgs ...string) string {
 	t.Helper()
 	in := strings.NewReader(strings.Join(msgs, "\n") + "\n")
