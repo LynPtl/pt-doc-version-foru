@@ -1,5 +1,6 @@
 # build artifacts
 /docvault.exe
+/启动.exe
 /dist/
 *.test
 

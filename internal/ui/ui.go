@@ -5,9 +5,7 @@ package ui
 
 import (
 	"context"
-	"crypto/rand"
 	"embed"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"pt-doc-version-foru/internal/app"
@@ -26,7 +25,7 @@ import (
 	"pt-doc-version-foru/internal/store"
 )
 
-//go:embed index.html
+//go:embed index.html setup.html
 var assets embed.FS
 
 // Server 是本机 UI。
@@ -36,19 +35,33 @@ type Server struct {
 
 	mu     sync.Mutex
 	briefs map[string]string // path|旧|新 → 一句话差异，进程内缓存
+
+	swapMu sync.Mutex
+	cur    http.Handler // 当前处理链；nil 表示下次请求按状态重建（引导 → 正式）
+
+	// hits 记录页面被打开过几次（测试和排查用；启动器已经不再靠它判断浏览器）。
+	hits atomic.Int64
+
+	setupMu   sync.Mutex
+	root      string // 引导模式：待初始化的工作目录
+	needsInit bool
 }
 
 // New 构造服务并生成访问密钥。
 func New(a *app.App) *Server {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic("crypto/rand 不可用: " + err.Error())
-	}
-	return &Server{app: a, key: hex.EncodeToString(b[:]), briefs: map[string]string{}}
+	return &Server{app: a, key: newKey(), briefs: map[string]string{}}
 }
 
 // Key 返回访问密钥。
 func (s *Server) Key() string { return s.key }
+
+// SetKey 复用上次的页面密钥（只在 Listen 之前调用）。
+// 同一存档跨重启保持同一个地址，旧标签页不会因为重启变成 403。
+func (s *Server) SetKey(key string) {
+	if key != "" {
+		s.key = key
+	}
+}
 
 // Listen 在 127.0.0.1 上启动，返回实际地址与关闭函数。
 func (s *Server) Listen(port int) (string, func(), error) {
@@ -63,14 +76,42 @@ func (s *Server) Listen(port int) (string, func(), error) {
 	return url, func() { srv.Close() }, nil
 }
 
-// Handler 返回带鉴权的路由。
+// Handler 返回当前该用的处理入口。
+//
+// 首次使用时先给初始化页；填完表单后同端口、同密钥切到正式页面，
+// 所以「双击启动 → 填两个人名信息 → 直接用」不需要任何命令行步骤。
 func (s *Server) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.swapMu.Lock()
+		h := s.cur
+		s.swapMu.Unlock()
+		if h == nil {
+			h = s.build()
+			s.swapMu.Lock()
+			s.cur = h
+			s.swapMu.Unlock()
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// build 按当前状态组装处理链：还没初始化就只给引导页。
+func (s *Server) build() http.Handler {
+	if s.NeedsSetup() {
+		return s.setupMux()
+	}
+	return s.appMux()
+}
+
+// appMux 返回带鉴权的正式页面路由。
+func (s *Server) appMux() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.guard(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
 		}
+		s.hits.Add(1)
 		b, err := fs.ReadFile(assets, "index.html")
 		if err != nil {
 			http.Error(w, err.Error(), 500)

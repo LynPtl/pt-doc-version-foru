@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>我的文档 · 第一次使用</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --fg: #1b1b1f; --muted: #6b6b74; --bg: #fbfbfc; --panel: #fff;
+    --border: #e4e4e8; --accent: #2f6feb; --ok: #15803d; --danger: #b91c1c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg: #e8e8ec; --muted: #9a9aa5; --bg: #16161a; --panel: #1e1e24;
+            --border: #2e2e36; --accent: #6f9dff; --ok: #4ade80; --danger: #f87171; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; padding: 24px; display: flex; align-items: center;
+         justify-content: center; background: var(--bg); color: var(--fg);
+         font: 14px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  .card { width: 100%; max-width: 520px; background: var(--panel); border: 1px solid var(--border);
+          border-radius: 12px; padding: 28px 28px 22px; box-shadow: 0 2px 16px rgba(0, 0, 0, .05); }
+  h1 { font-size: 19px; line-height: 1.35; margin: 0 0 6px; font-weight: 600; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; }
+  input { width: 100%; font: inherit; padding: 9px 11px; border-radius: 8px;
+          border: 1px solid var(--border); background: var(--bg); color: var(--fg); }
+  input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+  input:disabled { opacity: .6; }
+  .folder { margin: 18px 0 6px; padding: 10px 12px; border-radius: 8px; font-size: 13px;
+            background: rgba(47, 111, 235, .06); border: 1px solid rgba(47, 111, 235, .18); }
+  .folder code { font-family: ui-monospace, Consolas, "Cascadia Mono", monospace;
+                 word-break: break-all; user-select: all; }
+  button { width: 100%; font: inherit; font-weight: 600; margin-top: 18px; padding: 10px 14px;
+           border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: #fff;
+           cursor: pointer; transition: filter .12s, transform .12s; }
+  button:hover:not(:disabled) { filter: brightness(1.06); }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:disabled { cursor: default; opacity: .75; }
+  .tip { color: var(--muted); font-size: 12px; margin: 16px 0 0; }
+  .err { margin-top: 14px; padding: 9px 11px; border-radius: 8px; font-size: 13px; color: var(--danger);
+         background: rgba(185, 28, 28, .08); border: 1px solid rgba(185, 28, 28, .22); }
+  .done { margin-top: 14px; padding: 9px 11px; border-radius: 8px; font-size: 13px; color: var(--ok);
+          background: rgba(21, 128, 61, .08); border: 1px solid rgba(21, 128, 61, .22); }
+  .adv { margin: 18px 0 2px; padding: 0 14px; border: 1px solid var(--border); border-radius: 8px; }
+  .adv summary { cursor: pointer; padding: 10px 0; font-size: 13px; color: var(--muted); outline: none; }
+  .adv summary:hover { color: var(--accent); }
+  .adv[open] summary { color: var(--fg); }
+  .adv code { font-family: ui-monospace, Consolas, "Cascadia Mono", monospace; }
+  .adv label:first-of-type { margin-top: 4px; }
+  /* 选项卡片：不用 flex / :has，避免单选框被 input{width:100%} 撑满后把文字挤成一列 */
+  .modes { display: block; }
+  .mode { display: block; margin: 0; padding: 10px 12px; cursor: pointer; font-size: 14px;
+          color: var(--fg); border: 1px solid var(--border); border-radius: 9px; }
+  .mode + .mode { margin-top: 8px; }
+  .mode:hover { border-color: var(--accent); }
+  .mode.on { border-color: var(--accent); background: rgba(47, 111, 235, .06); }
+  .mode input[type="radio"] { width: auto; margin: 0 8px 0 0; padding: 0; vertical-align: -2px;
+                              accent-color: var(--accent); }
+  .mode b { display: inline; font-weight: 600; }
+  .mode em { display: block; margin: 2px 0 0 22px; font-style: normal; color: var(--muted); font-size: 12px; }
+  .hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+  .hint code { font-family: ui-monospace, Consolas, "Cascadia Mono", monospace; }
+  /* 长路径在输入框里会被截断（恰恰截掉文件夹名），所以另给一行能换行的回显 */
+  #dir-echo { color: var(--fg); word-break: break-all; }
+  .dirinput { font-family: ui-monospace, Consolas, "Cascadia Mono", monospace; font-size: 12.5px; }
+  .dirrow { display: flex; gap: 8px; }
+  .dirrow input { flex: 1; min-width: 0; }
+  .pick { width: auto; margin: 0; padding: 9px 14px; border-color: var(--border); background: var(--panel);
+          color: var(--fg); font-weight: 500; white-space: nowrap; }
+  .pick:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  .modal { position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, .35);
+           display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .modal-card { width: 100%; max-width: 560px; max-height: calc(100vh - 48px); overflow: auto;
+                background: var(--panel); color: var(--fg); border: 1px solid var(--border);
+                border-radius: 12px; padding: 20px; box-shadow: 0 8px 32px rgba(0, 0, 0, .25); }
+  .modal-card h2 { font-size: 16px; margin: 0 0 12px; font-weight: 600; }
+  .picker-path, .picker-new { display: flex; gap: 8px; }
+  .picker-path input, .picker-new input { flex: 1; min-width: 0; }
+  .picker-new { margin-bottom: 12px; }
+  .picker-list { height: 260px; overflow: auto; margin: 10px 0 12px;
+                 border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+  .picker-row { padding: 8px 12px; border-bottom: 1px solid var(--border); cursor: pointer;
+                font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .picker-row:last-child { border-bottom: 0; }
+  .picker-row:hover { background: var(--panel); }
+  .picker-row.up { color: var(--muted); }
+  .picker-empty { padding: 14px 12px; color: var(--muted); font-size: 13px; }
+  .picker-actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .picker-actions button { width: auto; margin: 0; padding: 9px 14px; }
+  .picker-actions #pick-choose { background: var(--accent); color: #fff; border-color: var(--accent); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<form class="card" id="form" autocomplete="off" novalidate>
+  <h1>第一次用，两步就好</h1>
+  <p class="sub">先选存档放哪儿：只放这台电脑，或者顺手备份到 Gitee。</p>
+
+  <div class="modes">
+    <label class="mode on">
+      <input type="radio" name="mode" value="local" checked>
+      <b>只在这台电脑上存档</b>
+      <em>最简单，不联网、不注册</em>
+    </label>
+    <label class="mode">
+      <input type="radio" name="mode" value="gitee">
+      <b>同时备份到 Gitee</b>
+      <em>只要一个私人令牌，名字和邮箱自动取</em>
+    </label>
+  </div>
+
+  <div id="local-fields">
+    <label for="name">你的名字</label>
+    <input id="name" name="name" placeholder="例如：王小明" maxlength="40" value="{{USER}}" autofocus>
+    <label for="email">邮箱</label>
+    <input id="email" name="email" type="email" placeholder="例如：wxm@example.com" maxlength="120" value="{{MAIL}}">
+    <p class="hint">只用来记录「每一版是谁存的」，写在本机，不联网、不上传。已经替你填好了 Windows 账号，不对可以改。</p>
+  </div>
+
+  <div id="gitee-fields" hidden>
+    <label for="gitee-token">Gitee 私人令牌</label>
+    <input id="gitee-token" type="password" placeholder="粘贴令牌即可，账号名和邮箱会自动读出来" maxlength="200" autocomplete="off">
+    <p class="hint">在 Gitee「设置 → 私人令牌」里生成，勾 <code>projects</code> 就够；
+      令牌用 Windows DPAPI 加密存在本机，状态文件和日志里都没有明文。
+      会自动建一个私有仓 <code>docs-001</code>，之后满了自动接下一个。</p>
+  </div>
+
+  <label for="dir">存档放在哪儿</label>
+  <div class="dirrow">
+    <input id="dir" class="dirinput" value="{{ROOT}}" maxlength="240" spellcheck="false">
+    <button id="pick-dir" class="pick" type="button">浏览…</button>
+  </div>
+  <p class="hint" id="dir-echo-line">实际会建在：<code id="dir-echo"></code></p>
+  <p class="hint">默认就是「启动.exe」所在的文件夹。工具会在这个文件夹里新建「我的文档」子目录；
+    这个文件夹本身可以已经有别的文件，不会混进存档。想放到别处就点「浏览…」选上级文件夹
+    （弹窗里可新建/重命名），或者填完整路径（不存在会自动新建）。</p>
+
+  <button id="go" type="submit">开始使用</button>
+  <div class="err" id="err" hidden></div>
+  <div class="done" id="done" hidden></div>
+
+  <p class="tip">模型端点（让「这版改了什么」写得更像人话）在页面「设置」里配，不影响存档。</p>
+</form>
+
+<div id="pick-modal" class="modal" hidden>
+  <div class="modal-card">
+    <h2>选择文件夹</h2>
+    <div class="picker-path">
+      <input id="pick-path" class="dirinput" placeholder="例如 C:\Users\你\Documents；留空看磁盘" spellcheck="false">
+      <button id="pick-go" class="pick" type="button">转到</button>
+    </div>
+    <div id="pick-list" class="picker-list"></div>
+    <div class="picker-new">
+      <input id="pick-new-name" class="dirinput" placeholder="新文件夹的名字" maxlength="80" spellcheck="false">
+      <button id="pick-new" class="pick" type="button">新建文件夹</button>
+    </div>
+    <div class="picker-actions">
+      <button id="pick-rename" type="button" disabled>重命名</button>
+      <button id="pick-choose" type="button">选择这个文件夹</button>
+      <button id="pick-cancel" type="button">取消</button>
+    </div>
+    <div class="err" id="pick-err" hidden></div>
+  </div>
+</div>
+
+<script>
+  const q = new URLSearchParams(location.search);
+  const key = q.get("k") || "";
+  const form = document.getElementById("form");
+  const errBox = document.getElementById("err");
+  const doneBox = document.getElementById("done");
+  const go = document.getElementById("go");
+
+  function show(box, text) { box.textContent = text; box.hidden = false; }
+
+  const localFields = document.getElementById("local-fields");
+  const giteeFields = document.getElementById("gitee-fields");
+  const nameBox = document.getElementById("name");
+  const mailBox = document.getElementById("email");
+  const tokenBox = document.getElementById("gitee-token");
+  const dirBox = document.getElementById("dir");
+  const dirEcho = document.getElementById("dir-echo");
+
+  const ARCHIVE_DIR = "我的文档";
+  function syncDirEcho() {
+    const p = dirBox.value.trim();
+    dirEcho.textContent = p ? p.replace(/[\\/]+$/, "") + "\\" + ARCHIVE_DIR : "（还没填）";
+  }
+  dirBox.addEventListener("input", syncDirEcho);
+  syncDirEcho();
+
+  // 浏览器拿不到完整路径，所以服务端列目录、页面里浏览选择。
+  const pickBtn = document.getElementById("pick-dir");
+  const pickModal = document.getElementById("pick-modal");
+  const pickList = document.getElementById("pick-list");
+  const pickPath = document.getElementById("pick-path");
+  const pickErr = document.getElementById("pick-err");
+  const pickChoose = document.getElementById("pick-choose");
+  const pickNew = document.getElementById("pick-new");
+  const pickNewName = document.getElementById("pick-new-name");
+  const pickRename = document.getElementById("pick-rename");
+  let pickCurrent = "";
+
+  function closePicker() { pickModal.hidden = true; }
+
+  function pickRow(text, path, up) {
+    const row = document.createElement("div");
+    row.className = "picker-row" + (up ? " up" : "");
+    row.textContent = text;
+    row.onclick = () => loadDirs(path);
+    pickList.appendChild(row);
+  }
+
+  async function loadDirs(path) {
+    pickErr.hidden = true;
+    pickChoose.disabled = true;
+    try {
+      const resp = await fetch("/api/dirs?path=" + encodeURIComponent(path || ""));
+      const out = await resp.json().catch(() => ({ ok: false, error: "打不开文件夹列表" }));
+      if (!out.ok) throw new Error(out.error || "打不开文件夹列表");
+      pickCurrent = out.path || "";
+      pickPath.value = pickCurrent;
+      pickChoose.disabled = !pickCurrent;
+      pickNew.disabled = !pickCurrent;
+      pickNewName.disabled = !pickCurrent;
+      pickRename.disabled = !pickCurrent || !out.parent;
+      pickList.innerHTML = "";
+      if (pickCurrent) pickRow("↑ 上一级", out.parent || "", true);
+      const entries = out.dirs || [];
+      for (const d of entries) pickRow("📁 " + d.name, d.path, false);
+      if (!entries.length) {
+        const empty = document.createElement("div");
+        empty.className = "picker-empty";
+        empty.textContent = pickCurrent ? "这个文件夹下面没有子文件夹。" : "没有可用的磁盘。";
+        pickList.appendChild(empty);
+      }
+    } catch (ex) {
+      show(pickErr, ex.message);
+    }
+  }
+
+  pickBtn.addEventListener("click", () => {
+    errBox.hidden = true;
+    pickModal.hidden = false;
+    pickList.innerHTML = "";
+    loadDirs(dirBox.value.trim());
+  });
+  pickChoose.addEventListener("click", () => {
+    if (!pickCurrent) return;
+    dirBox.value = pickCurrent;
+    syncDirEcho();
+    closePicker();
+  });
+  document.getElementById("pick-cancel").addEventListener("click", closePicker);
+  document.getElementById("pick-go").addEventListener("click", () => loadDirs(pickPath.value.trim()));
+  pickPath.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); loadDirs(pickPath.value.trim()); }
+  });
+  async function makeFolder() {
+    const name = pickNewName.value.trim();
+    if (!pickCurrent) return show(pickErr, "先进入一个磁盘，再新建文件夹");
+    if (!name) return show(pickErr, "请先填新文件夹的名字");
+    pickErr.hidden = true;
+    pickNew.disabled = true;
+    try {
+      const resp = await fetch("/api/newdir", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ parent: pickCurrent, name }),
+      });
+      const out = await resp.json().catch(() => ({ ok: false, error: "建不了文件夹" }));
+      if (!out.ok) throw new Error(out.error || "建不了文件夹");
+      pickNewName.value = "";
+      await loadDirs(out.dir);
+    } catch (ex) {
+      show(pickErr, ex.message);
+    } finally {
+      pickNew.disabled = !pickCurrent;
+    }
+  }
+  pickNew.addEventListener("click", makeFolder);
+  pickNewName.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); makeFolder(); }
+  });
+  async function renameFolder() {
+    if (!pickCurrent) return;
+    const base = pickCurrent.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "";
+    const name = (prompt("把「" + base + "」改成什么名字？", base) || "").trim();
+    if (!name || name === base) return;
+    pickErr.hidden = true;
+    pickRename.disabled = true;
+    try {
+      const resp = await fetch("/api/rename", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: pickCurrent, name }),
+      });
+      const out = await resp.json().catch(() => ({ ok: false, error: "改名失败" }));
+      if (!out.ok) throw new Error(out.error || "改名失败");
+      await loadDirs(out.dir);
+    } catch (ex) {
+      show(pickErr, ex.message);
+    } finally {
+      pickRename.disabled = !pickCurrent;
+    }
+  }
+  pickRename.addEventListener("click", renameFolder);
+  pickModal.addEventListener("click", (e) => { if (e.target === pickModal) closePicker(); });
+
+  function mode() {
+    return document.querySelector('input[name="mode"]:checked').value;
+  }
+
+  function syncMode() {
+    const gitee = mode() === "gitee";
+    localFields.hidden = gitee;
+    giteeFields.hidden = !gitee;
+    document.querySelectorAll(".mode").forEach((el) => {
+      el.classList.toggle("on", el.querySelector("input").checked);
+    });
+    errBox.hidden = true;
+  }
+  document.querySelectorAll('input[name="mode"]').forEach((el) => el.addEventListener("change", syncMode));
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const picked = mode();
+    const name = nameBox.value.trim();
+    const email = mailBox.value.trim();
+    const giteeToken = tokenBox.value.trim();
+    const dir = dirBox.value.trim();
+    errBox.hidden = true;
+
+    if (!dir) return show(errBox, "请填「存档放在哪儿」，或者恢复成默认路径。");
+    if (picked === "local") {
+      if (!name) return show(errBox, "请先填名字，历史里要记「谁存的」。");
+      if (!email) return show(errBox, "请填一个邮箱，只用来标记这一版是谁存的。");
+    } else if (!giteeToken) {
+      return show(errBox, "请粘贴 Gitee 私人令牌；不想接就选上面「只在这台电脑上存档」。");
+    }
+
+    go.disabled = true;
+    go.textContent = picked === "gitee" ? "正在连 Gitee…" : "正在准备…";
+    try {
+      const resp = await fetch("/api/setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: picked, name, email, giteeToken, dir }),
+      });
+      const out = await resp.json();
+      if (!out.ok) throw new Error(out.error || "初始化失败");
+      show(doneBox, out.gitee
+        ? "好了。已接到 Gitee 账号 " + out.authorName + "（" + out.authorEmail + "），正在打开页面…"
+        : "好了。「" + out.root + "」现在就是你的「我的文档」，正在打开页面…");
+      [nameBox, mailBox, tokenBox, dirBox].forEach((el) => { el.disabled = true; });
+      go.textContent = "正在打开…";
+      location.replace(out.url || ("/?k=" + encodeURIComponent(key)));
+    } catch (ex) {
+      errBox.hidden = true;
+      show(errBox, ex.message);
+      go.disabled = false;
+      go.textContent = "开始使用";
+    }
+  });
+</script>
+</body>
+</html>

@@ -10,8 +10,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
-	"runtime"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -21,6 +19,7 @@ import (
 	"pt-doc-version-foru/internal/mcp"
 	"pt-doc-version-foru/internal/sandbox"
 	"pt-doc-version-foru/internal/ui"
+	"pt-doc-version-foru/internal/wincon"
 
 	"pt-doc-version-foru/internal/app"
 	"pt-doc-version-foru/internal/remote"
@@ -28,6 +27,9 @@ import (
 )
 
 func main() {
+	// 中文窗口默认 936，而 Go 只输出 UTF-8：不切码页，「已启动：…」就是乱码。
+	wincon.UseUTF8()
+
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
@@ -371,35 +373,25 @@ func cmdUI(args []string) error {
 	if v, ok := opts["port"]; ok {
 		port = ui.ParsePort(v)
 	}
-	a, err := app.Open(root())
+	s, err := ui.Open(root())
 	if err != nil {
 		return err
 	}
-	s := ui.New(a)
 	url, stop, err := s.Listen(port)
 	if err != nil {
-		return err
+		// 双击启动最常见的意外：上一次的窗口还开着，端口被自己占了。
+		return fmt.Errorf("打不开 http://127.0.0.1:%d（多半是页面已经开着了）：%w", port, err)
 	}
 	defer stop()
 	fmt.Println("已启动：" + url)
+	if s.NeedsSetup() {
+		fmt.Println("这个文件夹还没初始化：在页面里填名字和邮箱就能开始。")
+	}
 	fmt.Println("按 Ctrl+C 退出")
 	if _, ok := opts["no-open"]; !ok {
-		openBrowser(url)
+		ui.OpenURL(url)
 	}
 	select {}
-}
-
-func openBrowser(url string) {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
-	case "darwin":
-		cmd = exec.Command("open", url)
-	default:
-		cmd = exec.Command("xdg-open", url)
-	}
-	_ = cmd.Start()
 }
 
 func cmdLLM(args []string) error {
@@ -617,6 +609,13 @@ func cmdDoctor(args []string) error {
 		fmt.Println("令牌：未设置（本机存档可用；接 Gitee 需要）")
 	}
 	fmt.Printf("已登记文件：%d 个\n", a.Files())
+	// 唯一的外部依赖是可选的：没有它也能存档、回滚，只是 Word/Excel/PPT 的预览降级成网页版。
+	if off := a.OfficeStatus(); off["available"] == true {
+		fmt.Printf("高保真预览：检测到 LibreOffice（%v）\n", off["path"])
+	} else {
+		fmt.Println("高保真预览：未检测到 LibreOffice（不影响存档；要 PDF 预览再装，页面「设置」里有指引）")
+	}
+	fmt.Println("不需要 git：版本历史由本工具自己读写 .git 对象，全程不调用 git.exe。")
 	fmt.Println("状态：可以正常使用")
 	return nil
 }
