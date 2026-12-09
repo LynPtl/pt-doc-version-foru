@@ -108,13 +108,16 @@ func showAddress(url string) {
 	className, _ := syscall.UTF16PtrFromString("DocvaultAddressWindow")
 	title, _ := syscall.UTF16PtrFromString("我的文档 · 页面地址")
 	cursor, _, _ := procLoadCursorW.Call(0, 32512) // IDC_ARROW
+	icon := loadAppIcon()
 	wc := wndClassEx{
 		cbSize:        uint32(unsafe.Sizeof(wndClassEx{})),
 		lpfnWndProc:   addressProcCB,
 		hInstance:     hInst,
+		hIcon:         icon,
 		hCursor:       cursor,
 		hbrBackground: 6, // COLOR_WINDOW + 1
 		lpszClassName: className,
+		hIconSm:       icon,
 	}
 	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 

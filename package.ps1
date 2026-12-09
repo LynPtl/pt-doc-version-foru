@@ -43,8 +43,8 @@ $readme = @"
 第一次用，按这三步：
 
 1. 把这个文件夹整个解压到随便哪里（比如桌面、D:\工具）。
-2. 双击「启动.exe」，浏览器会打开本机页面。
-3. 第一次打开时，页面问你两件事：
+2. 双击「启动.exe」，在弹出的地址对话框点「复制地址」，粘到浏览器打开；然后关掉对话框。
+3. 第一次打开时，页面问你存档放哪儿（默认解压目录，会新建「我的文档」子目录），以及两件事：
    - 只在这台电脑上存档：名字和邮箱（已按 Windows 账号预填，直接点「开始使用」）；
    - 想同时备份到 Gitee：粘贴一个私人令牌就行，名字和邮箱会自动读出来。
    之后每改完一份文档，点页面上的「存档」。
@@ -65,6 +65,9 @@ OpenAI 兼容端点（云端或本地都行）；不填也能用。
 这个文件夹不能删——页面和历史都靠这里的 exe 和 .docvault 目录。
 "@
 Set-Content -Path (Join-Path $dist "先看我.txt") -Value $readme -Encoding utf8
+
+New-Item -ItemType Directory -Force (Join-Path $dist "assets") | Out-Null
+Copy-Item "assets\docvault-256.png" (Join-Path $dist "assets")
 
 $zip = Join-Path $root "docvault-windows-x64.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }

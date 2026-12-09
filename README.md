@@ -1,5 +1,7 @@
 # 文档存档（docvault）
 
+<p align="center"><img src="assets/docvault-256.png" width="96" alt="docvault"></p>
+
 给非技术文员的本地文档存档工具：**一个 exe、一个本机页面、一条可读的版本历史**。
 
 默认纯本地脚本运算：规则说明、段落 diff、关键词检索、预览、回滚，不联网、不调模型。

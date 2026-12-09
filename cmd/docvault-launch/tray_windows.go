@@ -140,7 +140,7 @@ func mustCall(proc *syscall.LazyProc, args ...uintptr) uintptr {
 }
 
 func addTrayIcon(hwnd uintptr) {
-	icon, _, _ := procLoadIconW.Call(0, 32512) // IDI_APPLICATION
+	icon := loadAppIcon()
 	nid := notifyIconData{
 		cbSize:           uint32(unsafe.Sizeof(notifyIconData{})),
 		hWnd:             hwnd,
@@ -160,6 +160,17 @@ func addTrayIcon(hwnd uintptr) {
 		note(fmt.Sprintf("托盘图标创建失败（第 %d 次）：hwnd=%x icon=%x err=%v", i+1, hwnd, icon, e))
 		time.Sleep(500 * time.Millisecond)
 	}
+}
+
+// loadAppIcon loads the icon resource embedded by rsrc (ID 1). If the resource
+// is missing, fall back to the generic application icon.
+func loadAppIcon() uintptr {
+	hInst, _, _ := procGetModuleHandleW.Call(0)
+	icon, _, _ := procLoadIconW.Call(hInst, 1)
+	if icon == 0 {
+		icon, _, _ = procLoadIconW.Call(0, 32512) // IDI_APPLICATION
+	}
+	return icon
 }
 
 func removeTrayIcon() {
