@@ -29,8 +29,8 @@ func postJSON(t *testing.T, url string, payload any) (int, string) {
 	return postSetup(t, url, string(raw))
 }
 
-// 引导页要能区分两种模式，并且把 Windows 账号预填进去。
-func TestSetupPagePrefillsAndModes(t *testing.T) {
+// 引导页要能区分两种模式，默认目录是用户「文档」，身份不预填。
+func TestSetupPageModesAndDefaults(t *testing.T) {
 	dir := t.TempDir()
 	ts := newTestServer(t, NewSetup(dir))
 
@@ -38,7 +38,7 @@ func TestSetupPagePrefillsAndModes(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("引导页状态码 = %d", code)
 	}
-	for _, want := range []string{`name="mode"`, `value="local"`, `value="gitee"`, `id="gitee-token"`} {
+	for _, want := range []string{`name="mode"`, `value="local"`, `value="gitee"`, `id="gitee-token"`, `id="name"`, `id="email"`, `id="dir"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("引导页缺少 %s", want)
 		}
@@ -46,8 +46,8 @@ func TestSetupPagePrefillsAndModes(t *testing.T) {
 	if strings.Contains(body, "{{USER}}") || strings.Contains(body, "{{MAIL}}") || strings.Contains(body, "{{ROOT}}") {
 		t.Fatal("占位符没被替换掉")
 	}
-	if user, _ := winIdentity(); user != "" && !strings.Contains(body, `value="`+user+`"`) {
-		t.Fatalf("名字没预填成 Windows 账号 %q", user)
+	if def := defaultParent(); def == "" || !strings.Contains(body, def) {
+		t.Fatalf("默认目录不是用户文档目录 %q", def)
 	}
 }
 

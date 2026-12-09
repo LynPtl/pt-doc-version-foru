@@ -114,10 +114,10 @@
 
   <div id="local-fields">
     <label for="name">你的名字</label>
-    <input id="name" name="name" placeholder="例如：王小明" maxlength="40" value="{{USER}}" autofocus>
+    <input id="name" name="name" placeholder="例如：王小明" maxlength="40" autofocus>
     <label for="email">邮箱</label>
-    <input id="email" name="email" type="email" placeholder="例如：wxm@example.com" maxlength="120" value="{{MAIL}}">
-    <p class="hint">只用来记录「每一版是谁存的」，写在本机，不联网、不上传。已经替你填好了 Windows 账号，不对可以改。</p>
+    <input id="email" name="email" type="email" placeholder="例如：wxm@example.com" maxlength="120" >
+    <p class="hint">只用来记录「每一版是谁存的」，写在本机，不联网、不上传；需要你自己填名字和邮箱。</p>
   </div>
 
   <div id="gitee-fields" hidden>
@@ -134,7 +134,7 @@
     <button id="pick-dir" class="pick" type="button">浏览…</button>
   </div>
   <p class="hint" id="dir-echo-line">实际会建在：<code id="dir-echo"></code></p>
-  <p class="hint">默认就是「启动.exe」所在的文件夹。工具会在这个文件夹里新建「我的文档」子目录；
+  <p class="hint">默认是你的「文档」文件夹。工具会在这个文件夹里新建「我的文档」子目录；
     这个文件夹本身可以已经有别的文件，不会混进存档。想放到别处就点「浏览…」选上级文件夹
     （弹窗里可新建/重命名），或者填完整路径（不存在会自动新建）。</p>
 

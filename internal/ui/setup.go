@@ -79,10 +79,11 @@ func (s *Server) setupMux() http.Handler {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		user, mail := winIdentity()
-		page = bytes.ReplaceAll(page, []byte("{{ROOT}}"), []byte(html.EscapeString(s.setupRoot())))
-		page = bytes.ReplaceAll(page, []byte("{{USER}}"), []byte(html.EscapeString(user)))
-		page = bytes.ReplaceAll(page, []byte("{{MAIL}}"), []byte(html.EscapeString(mail)))
+		root := defaultParent()
+		if root == "" {
+			root = s.setupRoot()
+		}
+		page = bytes.ReplaceAll(page, []byte("{{ROOT}}"), []byte(html.EscapeString(root)))
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(page)
@@ -164,26 +165,10 @@ func (s *Server) resolveTarget(raw string) (string, error) {
 	return target, nil
 }
 
-// winIdentity 用 Windows 账号给「只在这台电脑上存档」预填名字和邮箱，
-// 让文员连打字都省了；填得不对可以自己改。
-func winIdentity() (name, mail string) {
-	name = strings.TrimSpace(os.Getenv("USERNAME"))
-	if host, err := os.Hostname(); err == nil {
-		host = strings.TrimSpace(host)
-		if host != "" {
-			mail = strings.ToLower(name) + "@" + host
-		}
-	}
-	if mail == "" {
-		mail = name + "@localhost"
-	}
-	return name, mail
-}
-
 // handleSetup 校验表单并初始化工作目录；成功后 switchTo 让下一次请求落到正式页面。
 //
 // 两种模式：
-//   - local：只在这台电脑上存档，作者来自表单（页面已用 Windows 账号预填）。
+//   - local：只在这台电脑上存档，作者来自表单（用户自己填名字和邮箱）。
 //   - gitee：给一个私人令牌，作者信息直接问 Gitee 要，用户不用填名字邮箱。
 func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {

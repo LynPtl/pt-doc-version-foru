@@ -22,7 +22,7 @@ func TestSetupFlow(t *testing.T) {
 		t.Fatal("新建的服务器应该处在引导阶段")
 	}
 
-	// 引导页不需要密钥，并且把「即将变成我的文档」的目录写在页面上。
+	// 引导页不需要密钥，默认目录是用户「文档」，不是启动目录。
 	body, code := getBody(t, ts.URL+"/")
 	if code != http.StatusOK {
 		t.Fatalf("引导页状态码 = %d", code)
@@ -30,8 +30,8 @@ func TestSetupFlow(t *testing.T) {
 	if !strings.Contains(body, "第一次用") {
 		t.Fatalf("引导页内容不对：%q", firstRunes(body, 200))
 	}
-	if !strings.Contains(body, dir) {
-		t.Fatalf("引导页没显示工作目录 %s", dir)
+	if def := defaultParent(); def == "" || !strings.Contains(body, def) {
+		t.Fatalf("引导页没显示默认文档目录 %q", def)
 	}
 
 	// 空名字要被挡住，而且不能留下半成品。
