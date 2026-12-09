@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"pt-doc-version-foru/internal/app"
 	"pt-doc-version-foru/internal/store"
 )
 
@@ -67,41 +66,6 @@ func tools() []map[string]any {
 			}, "path", "version"),
 		},
 		{
-			"name":        "list_lines",
-			"description": "列出版本线（同事发来的并行稿）。",
-			"inputSchema": schema(map[string]any{}),
-		},
-		{
-			"name":        "import_parallel",
-			"description": "把同事发来的稿子导入成一条并行稿，和主线并行保存。",
-			"inputSchema": schema(map[string]any{
-				"path":          str("这份稿子对应哪个文件"),
-				"source_file":   str("外部稿在本机的位置"),
-				"base_version":  str("基于哪个版本改的（可省略，默认最新）"),
-				"confirm_token": str("确认令牌"),
-			}, "path", "source_file"),
-		},
-		{
-			"name":        "compare",
-			"description": "对比两条线，告诉用户哪些段落只有一边改了、哪些两边都改了。",
-			"inputSchema": schema(map[string]any{
-				"path":   str("文件路径"),
-				"line_a": str("A 线，默认 main"),
-				"line_b": str("B 线"),
-			}, "path", "line_b"),
-		},
-		{
-			"name":        "merge_line",
-			"description": "用户已经手工合好最终稿后，把并行稿合回主线。",
-			"inputSchema": schema(map[string]any{
-				"path":          str("文件路径"),
-				"line":          str("要合回的版本线"),
-				"final_file":    str("最终稿在本机的位置"),
-				"note":          str("这次汇合的说明"),
-				"confirm_token": str("确认令牌"),
-			}, "path", "line", "final_file"),
-		},
-		{
 			"name":        "preview_version",
 			"description": "只读查看某个历史版本的内容：不改文件、不产生新版本。用户说「看看上周那版」时用。",
 			"inputSchema": schema(map[string]any{
@@ -112,7 +76,7 @@ func tools() []map[string]any {
 		},
 		{
 			"name":        "open_ui",
-			"description": "打开本机页面：文件列表、版本时间线、回滚、并行稿对比。用户说「打开存档页面」时用。",
+			"description": "打开本机页面：文件列表、版本时间线、回滚、预览与对比。用户说「打开存档页面」时用。",
 			"inputSchema": schema(map[string]any{"port": map[string]any{"type": "number", "description": "端口，默认 8787"}}),
 		},
 		{
@@ -204,72 +168,6 @@ func (s *Server) call(name string, args map[string]any) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("已恢复 %s（新版本 %s），历史没有被改写。", v.Docs[0].Path, short(v.Hash)), nil
-
-	case "list_lines":
-		lines, err := a.ListLines()
-		if err != nil {
-			return "", err
-		}
-		if len(lines) == 0 {
-			return "没有并行稿。", nil
-		}
-		var b strings.Builder
-		for _, l := range lines {
-			state := "待合并"
-			if l.Merged {
-				state = "已合并"
-			}
-			fmt.Fprintf(&b, "%s  %s  %s\n", l.Name, l.Updated.Format("2006-01-02 15:04"), state)
-		}
-		return b.String(), nil
-
-	case "import_parallel":
-		path, src := argStr(args, "path"), argStr(args, "source_file")
-		action := "import:" + path + ":" + src
-		if !s.consumeConfirm(argStr(args, "confirm_token"), action) {
-			return "", s.needConfirm(action, fmt.Sprintf("把外部稿 %s 作为 %s 的并行稿导入", src, path))
-		}
-		v, err := a.ImportParallel(path, src, argStr(args, "base_version"))
-		if err != nil {
-			return "", err
-		}
-		lines, _ := a.ListLines()
-		name := ""
-		for _, l := range lines {
-			if !l.Merged {
-				name = l.Name
-			}
-		}
-		return fmt.Sprintf("已导入为并行稿 %s（%s）。", name, short(v.Hash)), nil
-
-	case "compare":
-		la := argStr(args, "line_a")
-		if la == "" {
-			la = app.MainLine
-		}
-		got, err := a.Compare(argStr(args, "path"), la, argStr(args, "line_b"))
-		if err != nil {
-			return "", err
-		}
-		label := map[string]string{"only_a": "只有 A 改", "only_b": "只有 B 改", "both": "两边都改"}
-		var b strings.Builder
-		for _, c := range got {
-			fmt.Fprintf(&b, "[%s] %s\n", label[c.Kind], c.Text)
-		}
-		b.WriteString("合并这一步由用户来做：改好最终稿后再调用 merge_line。")
-		return b.String(), nil
-
-	case "merge_line":
-		path, line, final := argStr(args, "path"), argStr(args, "line"), argStr(args, "final_file")
-		action := "merge:" + path + ":" + line
-		if !s.consumeConfirm(argStr(args, "confirm_token"), action) {
-			return "", s.needConfirm(action, fmt.Sprintf("把 %s 合回主线", line))
-		}
-		v, err := a.MergeLine(path, line, final, argStr(args, "note"))
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("已汇合：%s → 第 %s 版，分叉历史保留了。", v.Docs[0].Path, short(v.Hash)), nil
 
 	case "preview_version":
 		pv, err := a.Preview(argStr(args, "path"), argStr(args, "version"))

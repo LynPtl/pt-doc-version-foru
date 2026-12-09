@@ -151,8 +151,8 @@ func TestInitJoinsExistingRemote(t *testing.T) {
 	}
 }
 
-// 冲突时以远端为准：主线对齐，本地那版留成并行稿，工作区文件不动。
-func TestKeepRemoteSavesLocalAsLine(t *testing.T) {
+// 冲突时以远端为准：主线对齐，本机提交留成隐藏备份分支，工作区文件不动。
+func TestKeepRemoteBacksUpLocalAndFastForwards(t *testing.T) {
 	base := t.TempDir()
 	if _, err := git.PlainInit(filepath.Join(base, "docs-001.git"), true); err != nil {
 		t.Fatal(err)
@@ -186,12 +186,12 @@ func TestKeepRemoteSavesLocalAsLine(t *testing.T) {
 		t.Fatal("分叉时 pull 应该报错")
 	}
 
-	lines, err := a1.KeepRemoteFromPull()
+	backups, err := a1.KeepRemoteFromPull()
 	if err != nil {
 		t.Fatalf("KeepRemoteFromPull: %v", err)
 	}
-	if len(lines) != 1 {
-		t.Fatalf("应生成 1 条并行稿，实际 %v", lines)
+	if len(backups) != 1 {
+		t.Fatalf("应生成 1 条本机备份，实际 %v", backups)
 	}
 
 	logB, err := a1.Log("b.txt")
@@ -199,21 +199,8 @@ func TestKeepRemoteSavesLocalAsLine(t *testing.T) {
 		t.Fatalf("对齐后应看到另一台的 b.txt：%v %v", logB, err)
 	}
 
-	all, err := a1.ListLines()
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, l := range all {
-		if l.Name == lines[0] {
-			found = true
-			if l.Merged {
-				t.Fatal("本地这条不该被当成已合并")
-			}
-		}
-	}
-	if !found {
-		t.Fatalf("并行稿没有出现在版本线列表里: %+v", all)
+	if _, ok := a1.repos[a1.Active()].BranchHash(backups[0]); !ok {
+		t.Fatalf("本机备份分支不存在: %v", backups)
 	}
 
 	// 工作区不动：用户手上的内容不该被悄悄替换
@@ -228,12 +215,12 @@ func TestKeepRemoteSavesLocalAsLine(t *testing.T) {
 		t.Fatalf("对齐之后推送应成功: %v", err)
 	}
 
-	// 并行稿必须推到远端，否则换台电脑看不见，也起不到备份作用。
+	// 备份分支必须推到远端，否则换台电脑看不见。
 	bare, err := git.PlainOpen(filepath.Join(base, "docs-001.git"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := bare.Reference(plumbing.NewBranchReferenceName(lines[0]), false); err != nil {
-		t.Fatalf("并行稿没推到远端: %v", err)
+	if _, err := bare.Reference(plumbing.NewBranchReferenceName(backups[0]), false); err != nil {
+		t.Fatalf("本机备份没推到远端: %v", err)
 	}
 }

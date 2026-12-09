@@ -23,10 +23,24 @@
   .meta { color: var(--muted); font-size: 13px; }
   .spacer { flex: 1; }
   button { font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border);
-           background: var(--panel); color: var(--fg); cursor: pointer; }
-  button:hover { border-color: var(--accent); color: var(--accent); }
-  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-  button.danger:hover { border-color: var(--danger); color: var(--danger); }
+           background: var(--panel); color: var(--fg); cursor: pointer; display: inline-flex;
+           align-items: center; justify-content: center; gap: 6px; line-height: 1.4;
+           transition: background .12s, border-color .12s, color .12s; }
+  button:hover { border-color: var(--accent); color: var(--accent); background: rgba(47,111,235,.06); }
+  button:active { transform: translateY(1px); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent);
+                   box-shadow: 0 1px 3px rgba(47,111,235,.25); }
+  button.primary:hover { background: var(--accent); color: #fff; filter: brightness(1.06); }
+  button.soft { color: var(--accent); background: rgba(47,111,235,.08);
+                border-color: rgba(47,111,235,.22); }
+  button.soft:hover { background: rgba(47,111,235,.14); }
+  button.danger { color: var(--danger); border-color: rgba(185,28,28,.25); }
+  button.danger:hover { border-color: var(--danger); color: var(--danger); background: rgba(185,28,28,.08); }
+  .icon { width: 15px; height: 15px; flex: 0 0 auto; fill: none; stroke: currentColor;
+          stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .ver .actions .icon { width: 13px; height: 13px; }
+  .search-icon { display: flex; align-items: center; color: var(--muted); padding-left: 4px; }
   main { display: grid; grid-template-columns: var(--listw, 320px) 6px 1fr; height: calc(100vh - 57px); }
   .splitter { cursor: col-resize; background: transparent; position: relative; }
   .splitter::after { content: ""; position: absolute; inset: 0 2px; background: var(--border); border-radius: 1px; }
@@ -37,6 +51,12 @@
   .row { padding: 9px 16px; border-bottom: 1px solid var(--border); cursor: pointer; display: flex; gap: 8px; }
   .row:hover { background: var(--panel); }
   .row.active { background: var(--panel); box-shadow: inset 3px 0 0 var(--accent); }
+  .row.picked { background: rgba(47,111,235,.07); }
+  .row .pick, .folder .pick { margin: 0; flex: 0 0 auto; }
+  .selbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+            border-bottom: 1px solid var(--border); background: var(--panel); }
+  .selbar .count { margin-right: auto; font-size: 12px; color: var(--muted); }
+  .selbar button { padding: 3px 8px; font-size: 12px; }
   .row .path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .size { color: var(--muted); font-size: 12px; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); margin-top: 6px; }
@@ -130,19 +150,99 @@
   .dlg-body { padding: 14px 16px; overflow: auto; max-height: 62vh; }
   .dlg-foot { display: flex; gap: 8px; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--border); }
   dialog label { display: block; margin: 12px 0 4px; color: var(--muted); font-size: 13px; }
-  dialog input, dialog textarea { width: 100%; font: inherit; padding: 6px 8px; border: 1px solid var(--border);
+  dialog input:not([type="checkbox"]):not([type="radio"]), dialog textarea, dialog select {
+           width: 100%; font: inherit; padding: 6px 8px; border: 1px solid var(--border);
            border-radius: 6px; background: var(--bg); color: var(--fg); }
   dialog textarea { resize: vertical; }
   .dlg-note { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+  .confirm-text { white-space: pre-line; margin: 0; line-height: 1.75; }
   .llm-state { margin-top: 12px; font-size: 13px; color: var(--muted); }
+  .dlg-foot #llm-disable { margin-right: auto; }
+  .office-steps { margin: 8px 0 0; padding-left: 20px; line-height: 1.9; }
+  .link-btn { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
+  .dlg-foot a.btn-link { align-self: center; color: var(--accent); text-decoration: none; padding: 6px 2px; }
   .prop { border-bottom: 1px solid var(--border); padding: 10px 0; }
   .prop:last-child { border-bottom: 0; }
   .prop .phead { display: flex; gap: 8px; align-items: baseline; margin-bottom: 6px; }
   .prop .phead .p { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .prop .phead .st { color: var(--muted); font-size: 12px; }
+  .prop.off { opacity: .55; }
+  .prop textarea:disabled { opacity: .6; }
+  .save-head { display: flex; align-items: center; gap: 12px; padding: 0 0 8px;
+               border-bottom: 1px solid var(--border); margin-bottom: 8px; flex-wrap: wrap; }
+  .save-head .save-title { font-size: 13px; }
+  .save-head .save-title b { color: var(--accent); font-size: 15px; }
+  .save-head .meta { margin-left: auto; text-align: right; }
+  .save-head label { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--fg);
+                     font-size: 13px; flex: 0 0 auto; white-space: nowrap; }
+  .save-head input[type="checkbox"] { width: auto; margin: 0; flex: 0 0 auto; }
+  .badge { font-size: 11px; color: var(--ok); border: 1px solid currentColor;
+           border-radius: 999px; padding: 0 6px; margin-left: 6px; vertical-align: 1px; }
+  .badge.auto { color: var(--muted); }
+  .vno { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; letter-spacing: .02em; }
+  .ver { cursor: pointer; }
+  .ver:hover, .ver:focus-visible { background: var(--panel); outline: none; }
+  .ver:focus-visible { box-shadow: inset 3px 0 0 var(--accent); }
+  .ver .note { min-width: 0; overflow-wrap: anywhere; }
+  .ver .actions { display: flex; gap: 6px; flex: 0 0 auto; }
+  .prop .phead { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 8px; }
+  .prop .phead input[type="checkbox"] { width: auto; margin: 3px 0 0; flex: 0 0 auto; }
+  .prop .pinfo { flex: 1; min-width: 0; }
+  .prop .pinfo .p { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .prop .pinfo .st { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .note-label { display: block; margin: 0 0 4px; color: var(--muted); font-size: 12px; }
+  #import-file { width: 100%; margin: 4px 0; }
+  #import-info, #import-target-state { font-size: 12px; color: var(--muted); margin: 4px 0 4px; }
+  #import-info:empty, #import-target-state:empty { display: none; }
+  .seg { display: flex; gap: 3px; padding: 3px; margin: 10px 0 4px;
+         background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
+  .seg button { flex: 1; border: 0; background: transparent; box-shadow: none; padding: 5px 8px; }
+  .seg button.on { background: var(--panel); color: var(--accent);
+                   box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .seg button:hover { background: transparent; }
+  .seg button.on:hover { background: var(--panel); }
+  .pill { display: inline-block; font-size: 11px; border-radius: 999px;
+          padding: 0 7px; margin-right: 6px; border: 1px solid currentColor; }
+  .pill.ok { color: var(--ok); }
+  .pill.warn { color: var(--warn); }
+  #import-target-state { color: var(--muted); }
+  #import-target-state .path { color: var(--fg); font-weight: 600; }
+  .fulldoc { padding: 8px 20px 40px; max-width: 1000px; line-height: 1.9; }
+  .fulldoc .p { margin: 0 0 10px; padding: 4px 8px; border-left: 3px solid transparent; border-radius: 3px; }
+  .fulldoc .p.changed { background: rgba(47,111,235,.06); border-left-color: var(--accent); }
+  .fulldoc .p.added { background: rgba(34,197,94,.08); border-left-color: var(--ok); }
+  .fulldoc .p.removed { background: rgba(239,68,68,.06); border-left-color: var(--danger); color: var(--muted); }
+  .removed-block { margin-top: 18px; border-top: 1px dashed var(--border); padding-top: 12px; }
+  .removed-block .kind { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></symbol>
+    <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="M6 14l1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></symbol>
+    <symbol id="i-cloud-upload" viewBox="0 0 24 24"><path d="M12 13v8"/><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M8 17l4-4 4 4"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></symbol>
+    <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+    <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-diff" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="18" rx="1"/><rect x="14" y="3" width="7" height="18" rx="1"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol>
+  </defs>
+</svg>
 <header>
   <h1>我的文档</h1>
   <span class="meta" id="usage">加载中…</span>
@@ -150,8 +250,10 @@
   <span class="meta" id="pullerr" style="color:var(--warn)"></span>
   <span class="spacer"></span>
   <button id="settings-btn" title="可选：接入 OpenAI 兼容模型">设置</button>
-  <button id="save-all">存档</button>
-  <button id="sync-btn" title="把还没上传的版本推到 Gitee" style="display:none">上传未同步</button>
+  <button id="import-btn" class="soft" title="从微信、邮件或 U 盘导入文件">导入</button>
+  <button id="open-dir-btn" title="在资源管理器里打开「我的文档」">打开目录</button>
+  <button id="save-all" class="primary">存档</button>
+  <button id="sync-btn" class="soft" title="把还没上传的版本推到 Gitee" style="display:none">上传未同步</button>
   <button id="refresh">刷新</button>
 </header>
 
@@ -168,6 +270,12 @@
     <div class="tabs">
       <button class="tab on" id="tab-files">文件</button>
       <button class="tab" id="tab-orphans">已移除<span id="ocount"></span></button>
+    </div>
+    <div class="selbar" id="selbar" style="display:none">
+      <span class="count" id="selcount">已选 0 项</span>
+      <button id="sel-all">全选</button>
+      <button id="sel-clear">取消</button>
+      <button id="sel-action" class="danger">删除</button>
     </div>
     <div class="conflict" id="conflict" style="display:none">
       <span id="conflict-msg"></span>
@@ -186,7 +294,7 @@
 <div class="toast" id="toast"></div>
 
 <dialog id="settings-dialog">
-  <div class="dlg-head"><h2>模型（可选）</h2><button data-close>关闭</button></div>
+  <div class="dlg-head"><h2>模型与预览</h2><button data-close>关闭</button></div>
   <div class="dlg-body">
     <p class="dlg-note">留空就是纯本地：规则说明、关键词检索，不上传任何内容。填了才会把段落差异发到该地址；不发送整份文件。</p>
     <label>端点地址（Base URL）</label>
@@ -196,10 +304,30 @@
     <label>API Key（可空）</label>
     <input id="llm-key" type="password" placeholder="留空表示不修改已保存的 key">
     <div class="llm-state" id="llm-state"></div>
+    <div class="llm-state" id="office-state"></div>
   </div>
   <div class="dlg-foot">
+    <button id="llm-disable" class="danger" hidden>关闭模型接入</button>
     <button id="llm-test">测试连接</button>
     <button id="llm-save" class="primary">保存</button>
+  </div>
+</dialog>
+
+<dialog id="office-dialog">
+  <div class="dlg-head"><h2>安装 LibreOffice（可选）</h2><button data-close>关闭</button></div>
+  <div class="dlg-body">
+    <p class="dlg-note">装了它，Word / Excel / PPT 的历史版本可以按原排版显示；不装也能用，页面会退回网页预览。</p>
+    <ol class="office-steps">
+      <li>到 LibreOffice 官网下载 Windows 版（免费，约 350 MB）。</li>
+      <li>安装时保持默认目录 <code>C:\Program Files\LibreOffice</code>，不用装 Java 或扩展。</li>
+      <li>装完回到这里点「重新检测」；如果还不行，重启一下本工具再试。</li>
+    </ol>
+    <p class="dlg-note">本工具不会自动下载或安装第三方软件，也不会改你电脑的默认打开方式；WPS/Office 可以继续留着。国内下载慢可以用清华镜像。</p>
+  </div>
+  <div class="dlg-foot">
+    <button id="office-redetect">重新检测</button>
+    <a class="btn-link" href="https://mirrors.tuna.tsinghua.edu.cn/libreoffice/libreoffice/stable/" target="_blank" rel="noreferrer">清华镜像</a>
+    <a class="btn-link" href="https://zh-cn.libreoffice.org/download/libreoffice/" target="_blank" rel="noreferrer">官网下载页</a>
   </div>
 </dialog>
 
@@ -212,6 +340,50 @@
   </div>
 </dialog>
 
+<dialog id="import-dialog">
+  <div class="dlg-head"><h2>导入文件</h2><button data-close>关闭</button></div>
+  <div class="dlg-body">
+    <p class="dlg-note">从微信、邮件或 U 盘拿到的稿子，不用手动改名。导入后会自动记下这一版。</p>
+    <input type="file" id="import-file">
+    <div class="dlg-note" id="import-info"></div>
+    <div class="seg" id="import-mode">
+      <button type="button" data-mode="new" class="on">新建文件</button>
+      <button type="button" data-mode="replace">覆盖现有文件</button>
+    </div>
+    <div id="import-new-fields">
+      <label for="import-folder">放到哪个文件夹</label>
+      <select id="import-folder"></select>
+      <div id="import-new-folder-wrap" hidden>
+        <label for="import-new-folder">新文件夹名</label>
+        <input type="text" id="import-new-folder" placeholder="例如：合同/2026年">
+        <div class="dlg-note">会创建这个新文件夹；可以写多级，用 / 分隔。</div>
+      </div>
+      <label for="import-name">文件名</label>
+      <input type="text" id="import-name" placeholder="选好文件后自动填">
+    </div>
+    <div id="import-replace-fields" hidden>
+      <label for="import-doc">要覆盖哪份文档</label>
+      <select id="import-doc"></select>
+    </div>
+    <div id="import-target-state"></div>
+    <div class="dlg-note" id="import-hint">默认放在「我的文档」根目录；覆盖现有文件会先备份，历史保留。</div>
+  </div>
+  <div class="dlg-foot">
+    <button data-close>取消</button>
+    <button id="import-confirm" class="primary">导入为新文件</button>
+  </div>
+</dialog>
+
+<dialog id="confirm-dialog">
+  <div class="dlg-head"><h2 id="confirm-title">确认</h2></div>
+  <div class="dlg-body">
+    <p class="confirm-text" id="confirm-text"></p>
+  </div>
+  <div class="dlg-foot">
+    <button data-close>取消</button>
+    <button id="confirm-ok" class="primary">确定</button>
+  </div>
+</dialog>
 
 <script>
 const key = new URLSearchParams(location.search).get("k") || "";
@@ -247,6 +419,65 @@ function toast(msg, isErr) {
   t._h = setTimeout(() => { t.className = "toast"; }, 3200);
 }
 
+function icon(name) {
+  return `<svg class="icon" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
+}
+
+let confirmResolve = null;
+function askConfirm(text, opts = {}) {
+  return new Promise(resolve => {
+    if (confirmResolve) { const r = confirmResolve; confirmResolve = null; r(false); }
+    confirmResolve = resolve;
+    document.getElementById("confirm-title").textContent = opts.title || "确认";
+    document.getElementById("confirm-text").textContent = text;
+    const ok = document.getElementById("confirm-ok");
+    ok.className = opts.danger ? "danger" : "primary";
+    ok.innerHTML = icon(opts.danger ? "trash" : "check") + (opts.ok || "确定");
+    document.getElementById("confirm-dialog").showModal();
+  });
+}
+
+document.getElementById("confirm-ok").onclick = () => {
+  const r = confirmResolve;
+  confirmResolve = null;
+  document.getElementById("confirm-dialog").close();
+  if (r) r(true);
+};
+
+document.getElementById("confirm-dialog").addEventListener("close", () => {
+  if (!confirmResolve) return;
+  const r = confirmResolve;
+  confirmResolve = null;
+  r(false);
+});
+
+function decorate() {
+  const map = {
+    "settings-btn": "settings", "import-btn": "upload",
+    "open-dir-btn": "folder-open", "save-all": "save", "sync-btn": "cloud-upload",
+    "refresh": "refresh", "tab-files": "file", "tab-orphans": "trash",
+    "keep-remote": "check", "llm-test": "zap", "llm-save": "save",
+    "import-confirm": "upload", "sel-all": "check", "sel-clear": "x",
+  };
+  for (const [id, name] of Object.entries(map)) {
+    const b = document.getElementById(id);
+    if (b && !b.querySelector(".icon")) b.insertAdjacentHTML("afterbegin", icon(name));
+  }
+  const top = document.getElementById("top-btn");
+  if (top) top.innerHTML = icon("arrow-up");
+  const sb = document.querySelector(".searchbar");
+  if (sb && !sb.querySelector(".search-icon")) {
+    sb.insertAdjacentHTML("afterbegin", `<span class="search-icon">${icon("search")}</span>`);
+  }
+  document.querySelectorAll("dialog [data-close]").forEach(b => {
+    if (!b.querySelector(".icon")) b.insertAdjacentHTML("afterbegin", icon("x"));
+  });
+  const saveBtn = document.getElementById("save-confirm");
+  if (saveBtn && !saveBtn.querySelector(".icon")) {
+    saveBtn.innerHTML = icon("save") + '<span id="save-confirm-label">存档</span>';
+  }
+}
+
 document.querySelectorAll("dialog [data-close]").forEach(b => {
   b.onclick = () => b.closest("dialog").close();
 });
@@ -260,19 +491,90 @@ function llmFields() {
 }
 
 function llmStateText(llm) {
-  if (!llm.configured) return "当前：纯本地规则（不调模型）";
+  if (!llm.base && !llm.model) return "当前：纯本地规则（不调模型）";
+  if (!llm.enabled) return "当前：模型接入已关闭（端点和 Key 保留，可随时重新启用）";
   const src = llm.source === "env" ? "（环境变量）" : llm.source === "saved" ? "（已保存）" : "";
   return "当前：已接 " + llm.base + " / " + llm.model + src + (llm.hasKey ? "" : "（无 key）");
 }
 
+function updateLLMToggle(llm) {
+  const btn = document.getElementById("llm-disable");
+  btn.hidden = !(llm.base || llm.model);
+  if (btn.hidden) return;
+  if (llm.enabled) {
+    btn.className = "danger";
+    btn.innerHTML = icon("x") + "关闭模型接入";
+    btn.dataset.next = "off";
+  } else {
+    btn.className = "";
+    btn.innerHTML = icon("check") + "重新启用";
+    btn.dataset.next = "on";
+  }
+  btn.title = llm.source === "env" ? "当前由环境变量预配；仍可在这里暂停" : "";
+}
+
 async function openSettings() {
-  const { llm } = await api("/api/llm");
+  const [{ llm }, { office }] = await Promise.all([api("/api/llm"), api("/api/office")]);
   document.getElementById("llm-base").value = llm.base || "";
   document.getElementById("llm-model").value = llm.model || "";
   document.getElementById("llm-key").value = "";
   document.getElementById("llm-state").textContent = llmStateText(llm);
+  renderOfficeState(office);
+  updateLLMToggle(llm);
   document.getElementById("settings-dialog").showModal();
 }
+
+function renderOfficeState(office) {
+  const el = document.getElementById("office-state");
+  if (office.available) {
+    el.textContent = "高保真预览：已检测到 LibreOffice，Word / Excel / PPT 会用 PDF 显示。";
+    el.title = office.path || "";
+    return;
+  }
+  el.innerHTML = '高保真预览：未检测到 LibreOffice，会退回网页预览。<button class="link-btn" id="office-guide-btn">怎么安装</button>';
+  const b = document.getElementById("office-guide-btn");
+  if (b) b.onclick = () => document.getElementById("office-dialog").showModal();
+}
+
+async function redetectOffice() {
+  const btn = document.getElementById("office-redetect");
+  btn.disabled = true;
+  try {
+    const { office } = await api("/api/office");
+    renderOfficeState(office);
+    if (office.available) {
+      document.getElementById("office-dialog").close();
+      toast("已检测到 LibreOffice");
+    } else {
+      toast("还是没检测到；装完可以重启一下本工具", true);
+    }
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("office-redetect").onclick = redetectOffice;
+
+async function toggleLLM() {
+  const btn = document.getElementById("llm-disable");
+  const off = btn.dataset.next === "off";
+  if (off && !(await askConfirm("关闭模型接入？\n\n之后只使用本地规则，不再把段落差异发到模型；已填的端点和 Key 会保留。", { title: "关闭模型接入", ok: "关闭", danger: true }))) return;
+  btn.disabled = true;
+  try {
+    const { llm } = await api("/api/llm/toggle", { disabled: off });
+    document.getElementById("llm-state").textContent = llmStateText(llm);
+    updateLLMToggle(llm);
+    toast(off ? "已关闭模型接入；现在只使用本地规则" : "已重新启用模型接入");
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("llm-disable").onclick = toggleLLM;
 
 async function testLLM() {
   const btn = document.getElementById("llm-test");
@@ -294,44 +596,126 @@ async function saveLLM() {
     const { llm } = await api("/api/llm", llmFields());
     document.getElementById("llm-key").value = "";
     document.getElementById("llm-state").textContent = llmStateText(llm);
-    toast(llm.configured ? "已保存；点「测试连接」确认端点可用" : "已保存：纯本地规则");
+    updateLLMToggle(llm);
+    toast(llm.configured ? "已保存；点「测试连接」确认端点可用" : (llm.enabled === false ? "已保存；模型接入仍处于关闭状态" : "已保存：纯本地规则"));
   } catch (e) {
     toast(e.message, true);
   }
 }
 
 function propStat(p) {
-  if (p.unsupported) return "只存版本";
+  if (p.unsupported) return "只存版本，不生成说明";
   if (p.first) return "首次存档";
   const bits = [];
-  if (p.added) bits.push("新增 " + p.added);
-  if (p.removed) bits.push("删除 " + p.removed);
-  if (p.modified) bits.push("修改 " + p.modified);
-  return bits.join(" · ") || "内容无变化";
+  if (p.added) bits.push("新增 " + p.added + " 段");
+  if (p.removed) bits.push("删除 " + p.removed + " 段");
+  if (p.modified) bits.push("修改 " + p.modified + " 段");
+  return bits.length ? "改动：" + bits.join(" · ") : "文字没变（文件被重新保存过）";
 }
 
-async function openSaveDialog() {
+// 存档对话框：默认全选，可以逐份去掉；勾选就是暂存，不引入 index 概念。
+async function openSaveDialog(only) {
   const { docs } = await api("/api/docs?changed=1");
-  const paths = docs.filter(d => d.changed).map(d => d.path);
+  let paths = docs.filter(d => d.changed).map(d => d.path);
+  if (only) {
+    const keep = new Set(only);
+    paths = paths.filter(p => keep.has(p));
+    if (!paths.length) {
+      toast("这份文件没有改动");
+      return;
+    }
+  }
   if (!paths.length) {
     // 没有新改动，但可能有没上传的提交：顺手推一次
     await syncNow();
     return;
   }
-  const { proposals } = await api("/api/prepare", { paths });
+  let proposals;
+  try {
+    ({ proposals } = await api("/api/prepare", { paths }));
+  } catch (e) {
+    toast(e.message, true);
+    return;
+  }
+  renderSaveDialog(proposals);
+}
+
+function renderSaveDialog(proposals) {
   const body = document.getElementById("save-body");
   const warn = proposals.some(p => p.fallback)
     ? '<div class="dlg-note">模型不可用，本次说明由本地规则生成；可以先直接存档，或到「设置」检查端点。</div>'
     : "";
-  body.innerHTML = warn + proposals.map((p, i) => {
+  const multi = proposals.length > 1;
+  body.innerHTML = warn + `<div class="save-head">
+      <span class="save-title">这次要存 <b id="save-count">${proposals.length}</b> 份文件</span>
+      <span class="meta" id="save-summary"></span>
+      ${multi ? '<label><input type="checkbox" id="save-all-toggle" checked> 全选</label>' : ""}
+    </div>
+    <p class="dlg-note">改过的文件默认都勾上；不想这次存的，取消勾选。</p>` + proposals.map((p, i) => {
     const note = p.unsupported
       ? '<div class="dlg-note">这类文件只存版本，不生成说明。</div>'
-      : `<textarea rows="2" data-note="${i}">${esc(p.note || "")}</textarea>`;
-    return `<div class="prop"><div class="phead"><span class="p">${esc(p.path)}</span>` +
-      `<span class="st">${propStat(p)}</span></div>${note}</div>`;
+      : `<label class="note-label" for="note-${i}">这一版的说明（可改）</label>
+         <textarea id="note-${i}" rows="2" data-note="${i}" placeholder="一句话说明这一版改了什么">${esc(p.note || "")}</textarea>`;
+    return `<div class="prop" data-prop="${i}"><div class="phead">
+        <input type="checkbox" data-pick="${i}" checked title="勾选这份">
+        <div class="pinfo"><div class="p">${esc(p.path)}</div>
+          <div class="st">${propStat(p)}</div></div></div>${note}</div>`;
   }).join("");
   body.dataset.proposals = JSON.stringify(proposals);
+
+  body.querySelectorAll("[data-pick]").forEach(el => { el.onchange = updateSaveState; });
+  const all = body.querySelector("#save-all-toggle");
+  if (all) {
+    all.onchange = () => {
+      body.querySelectorAll("[data-pick]").forEach(el => { el.checked = all.checked; });
+      updateSaveState();
+    };
+  }
+  updateSaveState();
   document.getElementById("save-dialog").showModal();
+}
+
+// 勾选状态 → 汇总、按钮文案、说明框可用性。
+function updateSaveState() {
+  const body = document.getElementById("save-body");
+  const picks = [...body.querySelectorAll("[data-pick]")];
+  const chosen = picks.filter(el => el.checked);
+  picks.forEach(el => {
+    const prop = el.closest(".prop");
+    prop.classList.toggle("off", !el.checked);
+    const ta = prop.querySelector("textarea");
+    if (ta) ta.disabled = !el.checked;
+  });
+
+  const all = body.querySelector("#save-all-toggle");
+  if (all) {
+    all.checked = picks.length > 0 && chosen.length === picks.length;
+    all.indeterminate = chosen.length > 0 && chosen.length < picks.length;
+  }
+
+  const proposals = JSON.parse(body.dataset.proposals || "[]");
+  const n = { add: 0, remove: 0, modify: 0 };
+  for (const el of chosen) {
+    const p = proposals[+el.dataset.pick];
+    if (!p) continue;
+    n.add += p.added || 0;
+    n.remove += p.removed || 0;
+    n.modify += p.modified || 0;
+  }
+  const bits = [];
+  if (n.add) bits.push("新增 " + n.add + " 段");
+  if (n.remove) bits.push("删除 " + n.remove + " 段");
+  if (n.modify) bits.push("修改 " + n.modify + " 段");
+  const cnt = document.getElementById("save-count");
+  if (cnt) cnt.textContent = String(chosen.length);
+  const sum = document.getElementById("save-summary");
+  if (sum) sum.textContent = bits.length ? "改动：" + bits.join(" · ") : "";
+
+  const btn = document.getElementById("save-confirm");
+  btn.disabled = chosen.length === 0;
+  const label = document.getElementById("save-confirm-label");
+  if (label) label.textContent = chosen.length ? `存档 ${chosen.length} 份` : "选择文件";
+  else btn.textContent = chosen.length ? `存档 ${chosen.length} 份` : "选择文件";
 }
 
 document.getElementById("settings-btn").onclick = () => openSettings().catch(e => toast(e.message, true));
@@ -339,20 +723,213 @@ document.getElementById("llm-test").onclick = testLLM;
 document.getElementById("llm-save").onclick = saveLLM;
 
 document.getElementById("save-confirm").onclick = async () => {
-  const proposals = JSON.parse(document.getElementById("save-body").dataset.proposals || "[]");
-  const files = proposals.map((p, i) => {
-    const ta = document.querySelector(`[data-note="${i}"]`);
-    return { path: p.path, note: ta ? ta.value : "" };
+  const body = document.getElementById("save-body");
+  const proposals = JSON.parse(body.dataset.proposals || "[]");
+  const files = [...body.querySelectorAll("[data-pick]:checked")].map(el => {
+    const i = +el.dataset.pick;
+    const ta = body.querySelector(`[data-note="${i}"]`);
+    return { path: proposals[i].path, note: ta ? ta.value : "" };
   });
   if (!files.length) return;
   try {
-    const r = await api("/api/checkin", { files });
-    toast(r.saved.join("；"));
+    await api("/api/checkin", { files });
+    toast(`已存档 ${files.length} 项`);
     document.getElementById("save-dialog").close();
     await refresh();
   } catch (e) {
     toast(e.message, true);
   }
+};
+
+function importExt(name) {
+  const m = String(name || "").match(/(\.[^./\\]+)$/);
+  return m ? m[1].toLowerCase() : "";
+}
+
+function importMode() {
+  const b = document.querySelector('#import-mode [data-mode].on');
+  return b ? b.dataset.mode : "new";
+}
+
+function importFolders() {
+  const set = new Set([""]);
+  for (const d of allDocs) {
+    const dir = d.path.split("/").slice(0, -1).join("/");
+    if (dir) set.add(dir);
+  }
+  return [...set].sort((a, b) => a.localeCompare(b, "zh"));
+}
+
+function importFolderValue() {
+  const sel = document.getElementById("import-folder");
+  if (sel.value !== "__new__") return sel.value;
+  return document.getElementById("import-new-folder").value.trim().replace(/^\/+|\/+$/g, "");
+}
+
+function updateImportFolderUI() {
+  const isNew = document.getElementById("import-folder").value === "__new__";
+  document.getElementById("import-new-folder-wrap").hidden = !isNew;
+  if (isNew) document.getElementById("import-new-folder").focus();
+}
+
+async function openImportDialog() {
+  if (!allDocs.length) await loadFiles();
+  document.getElementById("import-file").value = "";
+  document.getElementById("import-info").textContent = "";
+  document.getElementById("import-name").value = "";
+  document.getElementById("import-new-folder").value = "";
+  document.getElementById("import-new-folder-wrap").hidden = true;
+  document.getElementById("import-target-state").innerHTML = "";
+
+  const folders = importFolders();
+  document.getElementById("import-folder").innerHTML = folders.map(f =>
+    `<option value="${esc(f)}">${f ? esc(f) : "根目录（我的文档）"}</option>`).join("") +
+    '<option value="__new__">＋ 新建文件夹…</option>';
+  document.getElementById("import-folder").value = "";
+
+  const docs = allDocs.slice().sort((a, b) => a.path.localeCompare(b.path, "zh"));
+  document.getElementById("import-doc").innerHTML = docs.map(d =>
+    `<option value="${esc(d.path)}">${esc(d.path)}</option>`).join("");
+  const canReplace = !!(current && docs.some(d => d.path === current));
+  document.getElementById("import-doc").value = canReplace ? current : (docs[0] ? docs[0].path : "");
+  document.querySelector('#import-mode [data-mode="replace"]').disabled = docs.length === 0;
+  setImportMode(canReplace ? "replace" : "new");
+  document.getElementById("import-dialog").showModal();
+}
+
+function setImportMode(mode) {
+  document.querySelectorAll("#import-mode [data-mode]").forEach(b => {
+    b.classList.toggle("on", b.dataset.mode === mode);
+  });
+  const isNew = mode === "new";
+  document.getElementById("import-new-fields").hidden = !isNew;
+  document.getElementById("import-replace-fields").hidden = isNew;
+  document.getElementById("import-confirm").innerHTML =
+    icon("upload") + (isNew ? "导入为新文件" : "覆盖并导入");
+  document.getElementById("import-hint").textContent = isNew
+    ? "默认放在「我的文档」根目录；也可以选「＋ 新建文件夹」放到新目录。"
+    : "覆盖会先备份原内容，历史保留。";
+  updateImportFolderUI();
+  updateImportTarget();
+}
+
+function updateImportTarget() {
+  const state = document.getElementById("import-target-state");
+  const f = document.getElementById("import-file").files[0];
+  const srcExt = importExt(f && f.name);
+
+  if (importMode() === "replace") {
+    const target = document.getElementById("import-doc").value;
+    if (!target) { state.textContent = "还没有可覆盖的文档"; return; }
+    const dstExt = importExt(target);
+    if (srcExt && dstExt && srcExt !== dstExt) {
+      state.innerHTML = `<span class="pill warn">扩展名不一致</span><span class="path">${esc(target)}</span>`;
+    } else {
+      state.innerHTML = `<span class="pill warn">覆盖</span><span class="path">${esc(target)}</span> · 历史保留，原内容先备份`;
+    }
+    return;
+  }
+
+  const name = document.getElementById("import-name").value.trim();
+  if (!name) {
+    state.textContent = document.getElementById("import-file").files[0] ? "填一个文件名" : "选好文件后会自动填文件名";
+    return;
+  }
+  const selValue = document.getElementById("import-folder").value;
+  const newFolder = selValue === "__new__";
+  const folder = importFolderValue();
+  if (newFolder && !folder) {
+    state.textContent = "填写新文件夹名，例如 合同/2026年";
+    return;
+  }
+  if (newFolder && folder.split("/").some(p => !p || p === "." || p === "..")) {
+    state.innerHTML = `<span class="pill warn">路径不合法</span>新文件夹名不能包含 . 或 ..`;
+    return;
+  }
+  let target = folder ? folder + "/" + name : name;
+  if (!importExt(target) && srcExt) target += srcExt;
+  const exists = allDocs.some(d => d.path.toLowerCase() === target.toLowerCase());
+  if (exists) {
+    state.innerHTML = `<span class="pill warn">同名</span><span class="path">${esc(target)}</span> 已存在；改名，或切换到「覆盖现有文件」`;
+  } else if (srcExt && importExt(name) && srcExt !== importExt(name)) {
+    state.innerHTML = `<span class="pill warn">扩展名不一致</span><span class="path">${esc(target)}</span>`;
+  } else {
+    state.innerHTML = `<span class="pill ok">${newFolder ? "新目录" : "新建"}</span><span class="path">${esc(target)}</span>`;
+  }
+}
+
+document.querySelectorAll("#import-mode [data-mode]").forEach(b => {
+  b.onclick = () => setImportMode(b.dataset.mode);
+});
+
+document.getElementById("import-file").onchange = (e) => {
+  const f = e.target.files[0];
+  document.getElementById("import-info").textContent =
+    f ? `${f.name} · ${(f.size / 1048576).toFixed(2)} MB` : "";
+  if (f) document.getElementById("import-name").value = f.name;
+  updateImportTarget();
+};
+
+document.getElementById("import-name").oninput = updateImportTarget;
+document.getElementById("import-folder").onchange = () => { updateImportFolderUI(); updateImportTarget(); };
+document.getElementById("import-new-folder").oninput = updateImportTarget;
+document.getElementById("import-doc").onchange = updateImportTarget;
+
+document.getElementById("import-confirm").onclick = async () => {
+  const input = document.getElementById("import-file");
+  const f = input.files[0];
+  if (!f) { toast("先选择一个文件", true); return; }
+  const mode = importMode();
+  let target = "";
+  if (mode === "replace") {
+    target = document.getElementById("import-doc").value;
+    if (!target) { toast("没有可覆盖的文档", true); return; }
+    if (!(await askConfirm(`覆盖 ${target}？原内容会先备份，历史保留。`, { title: "覆盖现有文件", ok: "覆盖并导入", danger: true }))) return;
+  } else {
+    const name = document.getElementById("import-name").value.trim();
+    if (!name) { toast("请填写文件名", true); return; }
+    if (name.includes("/") || name.includes("\\")) {
+      toast("文件名不能带路径分隔符；文件夹请用上面的选择器", true);
+      return;
+    }
+    const folder = importFolderValue();
+    if (name.includes("/") || name.includes("\\")) {
+      toast("文件名不能带路径分隔符；文件夹请用上面的选择器", true);
+      return;
+    }
+    if (document.getElementById("import-folder").value === "__new__" && !folder) {
+      toast("请填写新文件夹名", true);
+      return;
+    }
+    target = folder ? folder + "/" + name : name;
+    if (!importExt(target)) target += importExt(f.name);
+    if (allDocs.some(d => d.path.toLowerCase() === target.toLowerCase())) {
+      toast("同名文件已存在；改名，或切换到「覆盖现有文件」", true);
+      return;
+    }
+  }
+
+  const fd = new FormData();
+  fd.append("file", f);
+  fd.append("target", target);
+  fd.append("mode", mode);
+  try {
+    const r = await apiForm("/api/upload", fd);
+    document.getElementById("import-dialog").close();
+    await selectFile(r.path);
+    if (r.saved) toast(r.replaced ? `已覆盖 ${r.path}，并记下这一版` : `已导入 ${r.path}，并记下这一版`);
+    else toast(`已导入 ${r.path}，但自动存档失败：${r.save_error || "未知原因"}`, true);
+  } catch (e) {
+    toast(e.message, true);
+  }
+};
+
+document.getElementById("import-btn").onclick = () => openImportDialog().catch(e => toast(e.message, true));
+document.getElementById("open-dir-btn").onclick = async () => {
+  try {
+    await api("/api/open-folder", { path: current || "" });
+    toast(current ? "已打开这份文件所在的目录" : "已打开「我的文档」目录");
+  } catch (e) { toast(e.message, true); }
 };
 
 async function loadStatus() {
@@ -391,6 +968,7 @@ let pane = "files";
 let orphans = [];
 let orphanPage = 1, orphanTotal = 0;
 let collapsed = new Set(JSON.parse(localStorage.getItem("docvault.collapsed") || "[]"));
+const selected = new Set();
 
 function sortDocs(docs) {
   const mode = document.getElementById("sort").value;
@@ -403,6 +981,29 @@ function countFiles(node) {
   let n = node.files.length;
   for (const c of node.dirs.values()) n += countFiles(c);
   return n;
+}
+
+function subtreePaths(node) {
+  const out = node.files.map(d => d.path);
+  for (const c of node.dirs.values()) out.push(...subtreePaths(c));
+  return out;
+}
+
+function selectedForPane() {
+  const valid = new Set(pane === "files" ? allDocs.map(d => d.path) : orphans.map(o => o.path));
+  return [...selected].filter(p => valid.has(p));
+}
+
+function updateSelBar() {
+  const paths = selectedForPane();
+  const bar = document.getElementById("selbar");
+  if (!bar) return;
+  bar.style.display = paths.length ? "flex" : "none";
+  document.getElementById("selcount").textContent = `已选 ${paths.length} 项`;
+  const action = document.getElementById("sel-action");
+  action.disabled = paths.length === 0;
+  action.className = pane === "files" ? "danger" : "primary";
+  action.innerHTML = pane === "files" ? icon("trash") + "删除" : icon("history") + "恢复";
 }
 
 function toggleFolder(path) {
@@ -421,6 +1022,7 @@ function renderFiles() {
   box.innerHTML = "";
   if (!docs.length) {
     box.innerHTML = '<div class="empty">' + (allDocs.length ? "没有匹配的文件。" : "这个文件夹还是空的。") + "</div>";
+    updateSelBar();
     return;
   }
 
@@ -445,22 +1047,55 @@ function renderFiles() {
       row.innerHTML = `<span class="caret">${open ? "▾" : "▸"}</span><span>${esc(name)}</span><span class="count">${countFiles(child)}</span>`;
       row.title = child.path;
       row.onclick = () => { if (!searching) toggleFolder(child.path); };
+      const kids = subtreePaths(child);
+      if (kids.length) {
+        const pick = document.createElement("input");
+        pick.type = "checkbox";
+        pick.className = "pick";
+        const on = kids.every(p => selected.has(p));
+        const some = kids.some(p => selected.has(p));
+        pick.checked = on;
+        pick.indeterminate = some && !on;
+        pick.onclick = (e) => e.stopPropagation();
+        pick.onchange = () => {
+          for (const p of kids) {
+            if (pick.checked) selected.add(p);
+            else selected.delete(p);
+          }
+          renderListKeepScroll();
+        };
+        row.prepend(pick);
+      }
       box.appendChild(row);
       if (open) walk(child, depth + 1);
     }
     for (const d of node.files) {
       const el = document.createElement("div");
-      el.className = "row" + (d.path === current ? " active" : "");
+      const picked = selected.has(d.path);
+      el.className = "row" + (d.path === current ? " active" : "") + (picked ? " picked" : "");
+      el.dataset.path = d.path;
       el.style.paddingLeft = (12 + depth * 14) + "px";
       el.innerHTML = `<span class="dot ${d.changed ? "" : "clean"}"></span>
         <span class="path">${esc(d.path.split("/").pop())}</span>
         <span class="size">${d.sizeKB.toFixed(0)} KB</span>`;
+      const pick = document.createElement("input");
+      pick.type = "checkbox";
+      pick.className = "pick";
+      pick.checked = picked;
+      pick.onclick = (e) => e.stopPropagation();
+      pick.onchange = () => {
+        if (pick.checked) selected.add(d.path);
+        else selected.delete(d.path);
+        renderListKeepScroll();
+      };
+      el.prepend(pick);
       el.title = d.path + (d.note ? " · 上一版：" + d.note : "");
       el.onclick = () => selectFile(d.path);
       box.appendChild(el);
     }
   };
   walk(root, 0);
+  updateSelBar();
 }
 
 function renderOrphans() {
@@ -470,14 +1105,27 @@ function renderOrphans() {
   box.innerHTML = "";
   if (!items.length) {
     box.innerHTML = '<div class="empty">' + (orphanTotal ? "没有匹配的。" : "没有已移除的文件。") + "</div>";
+    updateSelBar();
     return;
   }
   for (const o of items) {
     const el = document.createElement("div");
-    el.className = "row ghost" + (o.path === current ? " active" : "");
-    el.innerHTML = `<span class="path">${esc(o.path)}<span class="sub">${esc(o.time)} · ${esc(o.note || "（无说明）")}</span></span>
-      <span class="size">${esc(o.short)}</span>`;
-    el.title = "已不在工作区；点开可恢复到任意一版";
+    const picked = selected.has(o.path);
+    el.className = "row ghost" + (o.path === current ? " active" : "") + (picked ? " picked" : "");
+    el.dataset.path = o.path;
+    el.innerHTML = `<span class="path">${esc(o.path)}<span class="sub">${esc(o.time)} · ${esc(o.note || "（无说明）")}</span></span>`;
+    const pick = document.createElement("input");
+    pick.type = "checkbox";
+    pick.className = "pick";
+    pick.checked = picked;
+    pick.onclick = (e) => e.stopPropagation();
+    pick.onchange = () => {
+      if (pick.checked) selected.add(o.path);
+      else selected.delete(o.path);
+      renderListKeepScroll();
+    };
+    el.prepend(pick);
+    el.title = "版本 " + o.version + " · 已不在工作区；点开可恢复到任意一版";
     el.onclick = () => selectFile(o.path);
     box.appendChild(el);
   }
@@ -485,18 +1133,26 @@ function renderOrphans() {
   if (pages > 1) {
     const pager = document.createElement("div");
     pager.className = "pager";
-    pager.innerHTML = `<button id="oprev" ${orphanPage <= 1 ? "disabled" : ""}>上一页</button>
+    pager.innerHTML = `<button id="oprev" ${orphanPage <= 1 ? "disabled" : ""}>${icon("chevron-left")}上一页</button>
       <span>第 ${orphanPage} / ${pages} 页 · 共 ${orphanTotal} 个</span>
-      <button id="onext" ${orphanPage >= pages ? "disabled" : ""}>下一页</button>`;
+      <button id="onext" ${orphanPage >= pages ? "disabled" : ""}>下一页${icon("chevron-right")}</button>`;
     box.appendChild(pager);
     document.getElementById("oprev").onclick = () => loadOrphans(orphanPage - 1);
     document.getElementById("onext").onclick = () => loadOrphans(orphanPage + 1);
   }
+  updateSelBar();
 }
 
 function renderList() {
   if (pane === "orphans") renderOrphans();
   else renderFiles();
+}
+
+function renderListKeepScroll() {
+  const box = document.getElementById("files");
+  const top = box ? box.scrollTop : 0;
+  renderList();
+  if (box) box.scrollTop = top;
 }
 
 async function loadOrphans(page) {
@@ -514,7 +1170,7 @@ async function loadFiles() {
   allDocs = docs;
   const dirty = docs.filter(d => d.changed).length;
   document.getElementById("dirty").textContent = dirty ? `● ${dirty} 项未存档` : "";
-  renderList();
+  renderListKeepScroll();
   try {
     const o = await api("/api/orphans?size=1");
     orphanTotal = o.total || 0;
@@ -523,6 +1179,7 @@ async function loadFiles() {
 }
 
 function setPane(p) {
+  selected.clear();
   pane = p;
   document.getElementById("tab-files").classList.toggle("on", p === "files");
   document.getElementById("tab-orphans").classList.toggle("on", p === "orphans");
@@ -531,104 +1188,157 @@ function setPane(p) {
 }
 
 document.getElementById("keep-remote").onclick = async () => {
-  if (!confirm("以远端为准？你本地这一版不会删，会存成一条并行稿，之后可以对比。")) return;
+  if (!(await askConfirm("以远端为准？你本机的文件不会删，会留在工作区；对齐后点「存档」就能记成新版本。", { title: "以远端为准", ok: "对齐远端", danger: true }))) return;
   try {
     const r = await api("/api/resolve-pull", {});
-    const names = r.lines || [];
-    toast(names.length ? "已对齐远端；本地存为并行稿：" + names.join("、") : "已经和远端一致");
+    toast(r.count ? "已按远端对齐。本机文件还在，点「存档」就会记成新版本。" : "已经和远端一致");
     await refresh();
   } catch (e) { toast(e.message, true); }
 };
 
 document.getElementById("tab-files").onclick = () => setPane("files");
 document.getElementById("tab-orphans").onclick = () => setPane("orphans");
-document.getElementById("q").oninput = (e) => { fileQuery = e.target.value; renderList(); };
+document.getElementById("q").oninput = (e) => { fileQuery = e.target.value; selected.clear(); renderList(); };
 document.getElementById("sort").onchange = renderList;
 
+function selectAllVisible() {
+  document.querySelectorAll("#files .row[data-path]").forEach(el => selected.add(el.dataset.path));
+  renderListKeepScroll();
+}
+
+async function deleteSelected() {
+  const paths = selectedForPane();
+  if (!paths.length) return;
+  if (!(await askConfirm(`删除选中的 ${paths.length} 份文件？\n\n历史会保留，可在「已移除」里找回；没存档过的文件删除后无法找回。`, { title: "批量删除", ok: "删除", danger: true }))) return;
+  const action = document.getElementById("sel-action");
+  action.disabled = true;
+  let ok = 0;
+  const errs = [];
+  for (const p of paths) {
+    try { await api("/api/delete", { path: p }); ok++; }
+    catch (e) { errs.push(`${p}：${e.message}`); }
+  }
+  selected.clear();
+  current = null;
+  view = "history";
+  document.getElementById("detail").innerHTML = '<div class="empty">左边选一份文件，看它的历史。</div>';
+  await refresh();
+  if (errs.length) toast(`已删除 ${ok} 份，失败 ${errs.length} 份：${errs[0]}`, true);
+  else toast(`已删除 ${ok} 份，可在「已移除」里找回`);
+}
+
+async function restoreSelected() {
+  const paths = selectedForPane();
+  if (!paths.length) return;
+  if (!(await askConfirm(`恢复选中的 ${paths.length} 份文件到各自最新一版？\n\n会各记一个新版本。`, { title: "批量恢复", ok: "恢复" }))) return;
+  const action = document.getElementById("sel-action");
+  action.disabled = true;
+  let ok = 0;
+  const errs = [];
+  for (const p of paths) {
+    try {
+      const { versions } = await api("/api/versions?path=" + encodeURIComponent(p));
+      if (!versions.length) throw new Error("没有可恢复的版本");
+      await api("/api/restore", { path: p, version: versions[0].hash });
+      ok++;
+    } catch (e) { errs.push(`${p}：${e.message}`); }
+  }
+  selected.clear();
+  await refresh();
+  if (errs.length) toast(`已恢复 ${ok} 份，失败 ${errs.length} 份：${errs[0]}`, true);
+  else toast(`已恢复 ${ok} 份`);
+}
+
+document.getElementById("sel-all").onclick = selectAllVisible;
+document.getElementById("sel-clear").onclick = () => { selected.clear(); renderListKeepScroll(); };
+document.getElementById("sel-action").onclick = () => {
+  const job = pane === "files" ? deleteSelected : restoreSelected;
+  job().catch(e => toast(e.message, true));
+};
+
+// 旧的回滚说明是「恢复到 <短哈希> 的版本」；在时间线里翻成人话。
+function restoredTarget(note, versions) {
+  const m = /^恢复到\s+([0-9a-f]{7,40})\s+的版本$/.exec(note || "");
+  if (!m) return null;
+  const idx = versions.findIndex(x => x.hash.startsWith(m[1]));
+  if (idx < 0) return null;
+  return { no: versions.length - idx, note: versions[idx].note };
+}
+
 async function selectFile(path) {
+  releasePDF();
   current = path;
   view = "history";
   await loadFiles();
   const { versions } = await api("/api/versions?path=" + encodeURIComponent(path));
   // 历史里有、工作区里没有的文件：只能看和找回，不能存档。
-  const ghost = !allDocs.some(d => d.path === path);
+  const doc = allDocs.find(d => d.path === path);
+  const ghost = !doc;
+  const changed = !!(doc && doc.changed);
   const box = document.getElementById("detail");
   box.innerHTML = `<h2>${esc(path)}</h2>
     <div class="bar">
       ${ghost
         ? '<span class="meta">这份文件已不在工作区</span>'
-        : `<button id="save-one" class="primary">存档这一版</button>
-           <button id="import-line">导入并行稿</button>
-           <button id="show-lines" class="danger">看并行稿</button>
-           <input type="file" id="import-file" style="display:none">`}
+        : '<button id="save-one" class="primary">' + icon("save") + '存档这一版</button>' +
+          '<button id="delete-one" class="danger">' + icon("trash") + '删除</button>'}
     </div>
     <div class="hint">${ghost
       ? "历史还在。点任意一版的「恢复这版」就把它找回来。"
       : "回滚不会改写历史：它会作为一次新版本记下来。"}</div>`;
 
-  if (!ghost) {
-    document.getElementById("save-one").onclick = async () => {
-      try {
-        const r = await api("/api/checkin", { paths: [path] });
-        toast(r.saved.join("；"));
-        await refresh();
-      } catch (e) { toast(e.message, true); }
-    };
-    document.getElementById("show-lines").onclick = () => showLines(path);
-
-    const impInput = document.getElementById("import-file");
-    document.getElementById("import-line").onclick = () => impInput.click();
-    impInput.onchange = async () => {
-      if (!impInput.files.length) return;
-      const fd = new FormData();
-      fd.append("path", path);
-      fd.append("file", impInput.files[0]);
-      try {
-        const r = await apiForm("/api/import", fd);
-        toast("已导入并行稿：" + (r.note || ""));
-        impInput.value = "";
-        await selectFile(path);
-      } catch (e) { toast(e.message, true); }
-    };
-  }
-
   if (!versions.length) {
-    box.innerHTML += '<div class="empty">还没有版本记录。</div>';
+    box.innerHTML += '<div class="empty">还没有版本记录。点上面的「存档这一版」存下第一版。</div>';
     return;
   }
+  const total = versions.length;
   versions.forEach((v, i) => {
     const prev = versions[i + 1];
+    v.no = total - i;
     const el = document.createElement("div");
     el.className = "ver";
-    el.innerHTML = `<span class="time">${esc(v.time)}</span>
-      <span class="note">${esc(v.note || "（无说明）")}</span>
-      <span class="tag">${esc(v.short)}</span>`;
+    el.tabIndex = 0;
+    el.title = `第 ${v.no} 版 · 版本 ${v.hash} · 点这一行看内容`;
+    const rt = restoredTarget(v.note, versions);
+    const noteText = rt ? `回到第 ${rt.no} 版：${rt.note || "（无说明）"}` : (v.note || "（无说明）");
+    const auto = /^回滚前自动存档/.test(v.note || "") ? '<span class="badge auto">自动</span>' : "";
+    el.innerHTML = `<span class="time">${esc(v.time)}<span class="vno">第 ${v.no} 版</span></span>
+      <span class="note">${esc(noteText)}${i === 0 ? '<span class="badge">最新</span>' : ""}${auto}</span>`;
+    const actions = document.createElement("span");
+    actions.className = "actions";
 
-    const view = document.createElement("button");
-    view.textContent = "查看";
-    view.onclick = () => showPreview(path, v, prev && prev.hash);
-    el.appendChild(view);
+    if (prev) {
+      const diffBtn = document.createElement("button");
+      diffBtn.innerHTML = icon("diff") + "对比上一版";
+      diffBtn.onclick = (e) => { e.stopPropagation(); showVersionDiff(path, prev.hash, v.hash, prev, v); };
+      actions.appendChild(diffBtn);
+    }
 
-    const btn = document.createElement("button");
-    btn.textContent = ghost ? "恢复这版" : "回到这版";
-    btn.onclick = async () => {
-      const what = v.note ? `「${v.note}」` : "（这一版没有说明）";
-      const head = ghost
-        ? `把 ${path} 恢复到 ${v.time} 这一版？\n\n这一版：${what}\n\n文件会重新出现在原来的位置。`
-        : `回到 ${v.time} 这一版？\n\n这一版：${what}\n\n如果文件里现在有还没存档的修改，会先自动存一版，不会丢。`;
-      if (!confirm(head)) return;
-      try {
-        await api("/api/restore", { path, version: v.hash });
-        toast("已恢复，历史保留");
-        await refresh();
-      } catch (e) { toast(e.message, true); }
-    };
-    el.appendChild(btn);
+    // 最新版且工作区没有未存档修改时，「回到这版」没有任何效果，不显示。
+    if (i > 0 || ghost || changed) {
+      const btn = document.createElement("button");
+      btn.innerHTML = icon("history") + (ghost ? "恢复这版" : "回到这版");
+      btn.onclick = async (e) => {
+        e.stopPropagation();
+        const what = v.note ? `「${v.note}」` : "（这一版没有说明）";
+        const head = ghost
+          ? `把 ${path} 恢复到 ${v.time} 这一版？\n\n这一版：${what}\n\n文件会重新出现在原来的位置。`
+          : `回到 ${v.time} 这一版？\n\n这一版：${what}\n\n如果文件里现在有还没存档的修改，会先自动存一版，不会丢。`;
+        if (!(await askConfirm(head, { title: ghost ? "找回文件" : "回到这一版", ok: ghost ? "找回" : "回到这版" }))) return;
+        try {
+          await api("/api/restore", { path, version: v.hash });
+          toast("已恢复，历史保留");
+          await refresh();
+        } catch (e) { toast(e.message, true); }
+      };
+      actions.appendChild(btn);
+    }
 
     const noteBtn = document.createElement("button");
-    noteBtn.textContent = "改说明";
+    noteBtn.innerHTML = icon("pencil") + "改说明";
     noteBtn.title = "只改显示的文字，历史本身不动";
-    noteBtn.onclick = async () => {
+    noteBtn.onclick = async (e) => {
+      e.stopPropagation();
       const cur = prompt("这版改成什么说明？（一句话，写成她领导能看懂的话）", v.note || "");
       if (!cur) return;
       try {
@@ -637,7 +1347,15 @@ async function selectFile(path) {
         await selectFile(path);
       } catch (e) { toast(e.message, true); }
     };
-    el.appendChild(noteBtn);
+    actions.appendChild(noteBtn);
+    el.appendChild(actions);
+
+    const open = () => showPreview(path, v, prev);
+    el.onclick = open;
+    el.onkeydown = (e) => {
+      if (e.target !== el) return;
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
+    };
     box.appendChild(el);
 
     const brief = document.createElement("div");
@@ -649,6 +1367,44 @@ async function selectFile(path) {
 }
 
 // 每一版下面补一句「这版改了什么」，由服务端算好、页面只负责填。
+async function saveCurrent() {
+  if (!current) return;
+  try { await openSaveDialog([current]); }
+  catch (e) { toast(e.message, true); }
+}
+
+async function deleteCurrent() {
+  const path = current;
+  if (!path) return;
+  let versions = [];
+  try {
+    versions = (await api("/api/versions?path=" + encodeURIComponent(path))).versions || [];
+  } catch (e) {
+    toast(e.message, true);
+    return;
+  }
+  const hasHistory = versions.length > 0;
+  const msg = hasHistory
+    ? `从这台电脑的「我的文档」删除 ${path}？\n\n历史会保留，可在「已移除」里找回。`
+    : `删除 ${path}？\n\n这份文件还没有存档，删除后无法找回。`;
+  if (!(await askConfirm(msg, { title: hasHistory ? "删除文档" : "删除未存档文件", ok: "删除", danger: true }))) return;
+  try {
+    await api("/api/delete", { path });
+    selected.delete(path);
+    toast(hasHistory ? "已删除，可在「已移除」里找回" : "已删除");
+    current = null;
+    view = "history";
+    document.getElementById("detail").innerHTML = '<div class="empty">左边选一份文件，看它的历史。</div>';
+    await refresh();
+  } catch (e) { toast(e.message, true); }
+}
+
+// 用委托处理存档/删除，避免详情区重绘时按钮短暂没有绑定事件。
+document.getElementById("detail").addEventListener("click", (e) => {
+  if (e.target.closest("#save-one")) { e.preventDefault(); saveCurrent(); }
+  else if (e.target.closest("#delete-one")) { e.preventDefault(); deleteCurrent().catch(err => toast(err.message, true)); }
+});
+
 async function loadBriefs(path) {
   let briefs = {};
   try {
@@ -660,8 +1416,15 @@ async function loadBriefs(path) {
   });
 }
 
-async function showPreview(path, v, prevHash) {
+let pdfObjectURL = "";
+function releasePDF() {
+  if (pdfObjectURL) { URL.revokeObjectURL(pdfObjectURL); pdfObjectURL = ""; }
+}
+
+async function showPreview(path, v, prev) {
+  releasePDF();
   view = "preview";
+  const prevHash = prev && prev.hash;
   const box = document.getElementById("detail");
   let pv;
   try {
@@ -671,9 +1434,29 @@ async function showPreview(path, v, prevHash) {
 
   const kb = (pv.size / 1024).toFixed(0);
 
+  // 有 LibreOffice 就走真排版 PDF；没装或转换失败再退回 HTML。
+  let pdfURL = "";
+  let pdfErr = "";
+  const isPDF = /\.pdf$/i.test(path);
+  const wantsPDF = /\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|csv)$/i.test(path);
+  if (wantsPDF) {
+    try {
+      const resp = await fetch("/api/pdf?k=" + encodeURIComponent(key) +
+        "&path=" + encodeURIComponent(path) + "&version=" + encodeURIComponent(v.hash));
+      if (resp.ok && (resp.headers.get("content-type") || "").includes("application/pdf")) {
+        pdfURL = URL.createObjectURL(await resp.blob());
+        pdfObjectURL = pdfURL;
+      } else if (resp.status === 415) {
+        pdfErr = "没有检测到 LibreOffice";
+      } else if (!resp.ok) {
+        try { pdfErr = (await resp.json()).error || "转换失败"; } catch (e) { pdfErr = "转换失败"; }
+      }
+    } catch (e) { pdfErr = e.message; }
+  }
+
   // 先拿排版后的 HTML；失败再退回纯文本段落
   let rendered = "";
-  if (!pv.unsupported) {
+  if (!pdfURL && !pv.unsupported) {
     try {
       const resp = await fetch("/api/render?k=" + encodeURIComponent(key) +
         "&path=" + encodeURIComponent(path) + "&version=" + encodeURIComponent(v.hash));
@@ -682,7 +1465,10 @@ async function showPreview(path, v, prevHash) {
   }
 
   let body;
-  if (pv.unsupported) {
+  if (pdfURL) {
+    body = `<div class="hint">${isPDF ? "PDF 预览" : "高保真预览 · LibreOffice"}</div>
+      <iframe class="docpdf" src="${pdfURL}" title="PDF 预览"></iframe>`;
+  } else if (pv.unsupported) {
     body = '<div class="hint">这类文件只能下载后用 Word 打开，页面无法显示内容。</div>';
   } else if (rendered) {
     body = '<div class="docview">' + rendered + "</div>";
@@ -690,13 +1476,17 @@ async function showPreview(path, v, prevHash) {
     body = '<div class="para">' + pv.paragraphs.map(p => `<p>${esc(p)}</p>`).join("") + "</div>";
     if (pv.truncated) body += '<div class="hint">内容较长，只显示前 300 段。</div>';
   }
+  if (!pdfURL && wantsPDF && pdfErr) {
+    body += `<div class="hint">高保真预览不可用：${esc(pdfErr)}；已显示网页预览。</div>`;
+  }
 
-  box.innerHTML = `<h2>${esc(path)} · ${esc(v.time)}</h2>
-    <div class="hint">${esc(v.note || "（无说明）")} · ${kb} KB · ${esc(v.short)}</div>
+  const label = v.no ? `第 ${v.no} 版 · ` : "";
+  box.innerHTML = `<h2>${esc(path)} · ${label}${esc(v.time)}</h2>
+    <div class="hint" title="版本 ${esc(v.hash)}">${esc(v.note || "（无说明）")} · ${kb} KB</div>
     <div class="bar">
-      <button id="dl" class="primary">下载这一版</button>
-      ${prevHash ? '<button id="diff-prev">与上一版对比</button>' : ""}
-      <button id="back">返回历史</button>
+      <button id="dl" class="primary">${icon("download")}下载这一版</button>
+      ${prevHash ? `<button id="diff-prev">${icon("diff")}与上一版对比</button>` : ""}
+      <button id="back">${icon("arrow-left")}返回历史</button>
     </div>
     ${body}`;
 
@@ -706,7 +1496,7 @@ async function showPreview(path, v, prevHash) {
   };
   document.getElementById("back").onclick = () => selectFile(path);
   if (prevHash) {
-    document.getElementById("diff-prev").onclick = () => showVersionDiff(path, prevHash, v.hash);
+    document.getElementById("diff-prev").onclick = () => showVersionDiff(path, prevHash, v.hash, prev, v);
   }
 }
 
@@ -810,8 +1600,8 @@ function condense(segs, ctx) {
   return out;
 }
 
-function inlineHTML(oldS, newS) {
-  const segs = condense(inlineSegs(oldS, newS), 26);
+function inlineHTML(oldS, newS, ctx) {
+  const segs = condense(inlineSegs(oldS, newS), ctx || 26);
   return segs.map(sg => {
     if (sg.op === "gap") return '<span class="gap">…</span>';
     if (sg.op === "same") return '<span class="ctx">' + esc(sg.text) + "</span>";
@@ -858,7 +1648,8 @@ function diffItem(c) {
   return el;
 }
 
-async function showVersionDiff(path, a, b) {
+async function showVersionDiff(path, a, b, aVer, bVer) {
+  releasePDF();
   view = "diff";
   const box = document.getElementById("detail");
   let changes;
@@ -873,134 +1664,80 @@ async function showVersionDiff(path, a, b) {
   const summary = [`修改 ${n.modify}`, `新增 ${n.add}`, `删除 ${n.remove}`]
     .filter((_, i) => [n.modify, n.add, n.remove][i] > 0).join(" · ");
 
-  box.innerHTML = `<h2>${esc(path)} · 这一版改了什么</h2>
+  const head = bVer && bVer.no ? `第 ${bVer.no} 版 · 这一版改了什么` : "这一版改了什么";
+  box.innerHTML = `<h2>${esc(path)} · ${head}</h2>
     <div class="bar">
-      <button id="back-top">← 返回历史</button>
+      <button id="back-top">${icon("arrow-left")}返回历史</button>
       <span class="meta">${summary || "内容没变"}</span>
     </div>
-    <div class="hint">对比的是上一个版本。红色是删掉的、绿色是加上的；「…」表示中间没变的部分省略了。</div>
+    <div class="tabs" id="diff-tabs">
+      <button class="tab on" data-mode="changes">${icon("diff")}只看改动</button>
+      <button class="tab" data-mode="full">${icon("eye")}看全文</button>
+    </div>
+    <div class="hint" id="diff-hint"></div>
     <div class="diff" id="difflist"></div>`;
   document.getElementById("back-top").onclick = () => selectFile(path);
-  if (!changes.length) {
-    document.getElementById("difflist").innerHTML = '<div class="empty">两版内容相同。</div>';
-    return;
-  }
   const list = document.getElementById("difflist");
-  changes.forEach(c => list.appendChild(diffItem(c)));
-}
+  const hint = document.getElementById("diff-hint");
 
-async function showLines(path) {
-  view = "lines";
-  const box = document.getElementById("detail");
-  const { lines } = await api("/api/lines");
-  if (!lines.length) { toast("没有并行稿"); return; }
-  box.innerHTML = `<h2>${esc(path)} · 并行稿</h2>`;
-  for (const l of lines) {
-    const el = document.createElement("div");
-    el.className = "ver";
-    el.innerHTML = `<span class="time">${esc(l.updated)}</span>
-      <span class="note">${esc(l.name)}</span>
-      <span class="tag">${l.merged ? "已合并" : "待合并"}</span>`;
-    if (!l.merged) {
-      const btn = document.createElement("button");
-      btn.textContent = "对比";
-      btn.onclick = async () => {
-        try {
-          const r = await api("/api/compare", { path, lineA: "main", lineB: l.name });
-          renderCompare(path, l.name, r.changes);
-        } catch (e) { toast(e.message, true); }
-      };
-
-      // 合并：浏览器的限制是拿不到路径，所以选文件后上传内容
-      const mergeBtn = document.createElement("button");
-      mergeBtn.textContent = "合并（选最终稿）";
-      const fileInput = document.createElement("input");
-      fileInput.type = "file";
-      fileInput.style.display = "none";
-      mergeBtn.onclick = () => fileInput.click();
-      fileInput.onchange = async () => {
-        if (!fileInput.files.length) return;
-        if (!confirm(`确定把这份最终稿合回主线吗？（版本线 ${l.name}）`)) return;
-        const fd = new FormData();
-        fd.append("path", path);
-        fd.append("line", l.name);
-        fd.append("file", fileInput.files[0]);
-        try {
-          const r = await apiForm("/api/merge", fd);
-          toast("已汇合，新版本 " + (r.version || "").slice(0, 7));
-          await selectFile(path);
-        } catch (e) { toast(e.message, true); }
-      };
-      el.appendChild(btn);
-      el.appendChild(mergeBtn);
-      el.appendChild(fileInput);
+  const showChanges = () => {
+    const against = aVer && aVer.no ? `第 ${aVer.no} 版` : "上一个版本";
+    hint.textContent = `对比的是${against}。红色是删掉的、绿色是加上的；「…」表示中间没变的部分省略了。`;
+    list.className = "diff";
+    list.innerHTML = "";
+    if (!changes.length) {
+      list.innerHTML = '<div class="empty">两版内容相同。</div>';
+      return;
     }
-    box.appendChild(el);
-  }
-  const back = document.createElement("button");
-  back.textContent = "← 返回历史";
-  back.style.margin = "14px 20px";
-  back.onclick = () => selectFile(path);
-  box.appendChild(back);
-}
-
-// 合并清单：把「必须你定的」「可以直接采纳的」「保留你的」分开列，
-// 打印出来对着 Word 改，改完再合回去。
-function exportChecklist(path, line, changes) {
-  const groups = [
-    ["both", "两边都改了", "内容不同，必须你来定：留谁的，还是两句都要。"],
-    ["only_b", "只有对方改了", "可以直接采纳对方这一段。"],
-    ["only_a", "只有你改了", "保留你的写法即可。"],
-  ];
-  const section = ([kind, title, hint]) => {
-    const arr = changes.filter(c => c.kind === kind);
-    if (!arr.length) return "";
-    return `<h2>${title}（${arr.length} 段）</h2><p class="tip">${hint}</p>` +
-      arr.map((c, i) => `<div class="item"><b>${i + 1}.</b> ${esc(c.text)}</div>`).join("");
+    changes.forEach(c => list.appendChild(diffItem(c)));
   };
-  const html = `<!doctype html><meta charset="utf-8"><title>合并清单 · ${esc(path)}</title>
-<style>
-  body { font: 14px/1.8 "Microsoft YaHei", "SimSun", serif; max-width: 780px; margin: 32px auto; padding: 0 24px; color: #1a1a1a; }
-  h1 { font-size: 18px; margin-bottom: 4px; }
-  h2 { font-size: 15px; margin: 26px 0 6px; padding-top: 12px; border-top: 1px solid #ccc; }
-  .tip { color: #666; font-size: 12px; margin: 0 0 8px; }
-  .item { padding: 6px 0; border-bottom: 1px dotted #ddd; }
-</style>
-<h1>合并清单：${esc(path)}</h1>
-<p class="tip">版本线 ${esc(line)} · 生成于 ${new Date().toLocaleString()}。照这份清单在 Word 里改，改完存档一次。</p>
-${groups.map(section).join("")}
-<p class="tip">清单只列出有差异的段落，没列出的部分两边一样。</p>`;
-  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "合并清单-" + path.split("/").pop().replace(/\.[^.]+$/, "") + ".html";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-}
 
-function renderCompare(path, line, changes) {
-  view = "compare";
-  const box = document.getElementById("detail");
-  const label = { only_a: "只有你改", only_b: "只有对方改", both: "两边都改" };
-  const both = changes.filter(c => c.kind === "both").length;
-  box.innerHTML = `<h2>${esc(path)} · 对比 ${esc(line)}</h2>
-    <div class="hint">合并由你来完成：在 Word 里改好最终稿，然后让助手说「把最终稿合回去」。` +
-    (both ? `其中 ${both} 段两边都改了，需要你定。` : "") + `</div>`;
-  const bar = document.createElement("div");
-  bar.className = "bar";
-  const exp = document.createElement("button");
-  exp.textContent = "导出合并清单";
-  exp.title = "生成一页清单，可以打印或对着它在 Word 里改";
-  exp.onclick = () => exportChecklist(path, line, changes);
-  bar.appendChild(exp);
-  box.appendChild(bar);
-  for (const c of changes) {
-    const el = document.createElement("div");
-    el.className = "ver";
-    el.innerHTML = `<span class="time">${label[c.kind] || c.kind}</span>
-      <span class="note">${esc(c.text)}</span>`;
-    box.appendChild(el);
-  }
+  // 全文是新版的内容；用 diff 给的 newIndex 标出改动段落，删掉的放到底部。
+  const showFull = async () => {
+    hint.textContent = "全文是新版的内容：蓝色边是改过的段落，绿色是新增的，底部列出这一版删掉的段落。";
+    list.className = "fulldoc";
+    list.innerHTML = '<div class="empty">正在加载全文…</div>';
+    let pv;
+    try {
+      pv = (await api("/api/preview?path=" + encodeURIComponent(path) +
+        "&version=" + encodeURIComponent(b))).preview;
+    } catch (e) {
+      list.innerHTML = '<div class="empty">' + esc(e.message) + "</div>";
+      return;
+    }
+    if (pv.unsupported) {
+      list.innerHTML = '<div class="empty">这类文件不能显示全文。</div>';
+      return;
+    }
+    const byNew = new Map();
+    for (const c of changes) {
+      if (c.kind === "add" || c.kind === "modify") byNew.set(c.newIndex, c);
+    }
+    let html = pv.paragraphs.map((p, j) => {
+      const c = byNew.get(j);
+      if (!c) return `<p class="p">${esc(p)}</p>`;
+      if (c.kind === "add") return `<p class="p added">${esc(p)}</p>`;
+      return `<p class="p changed">${inlineHTML(c.old, c.new, 1000000)}</p>`;
+    }).join("");
+    const removed = changes.filter(c => c.kind === "remove");
+    if (removed.length) {
+      html += `<div class="removed-block"><div class="kind">这一版删掉的段落（${removed.length}）</div>` +
+        removed.map(c => `<div class="p removed">${esc(c.old)}</div>`).join("") + "</div>";
+    }
+    if (pv.truncated) html += '<div class="hint">内容较长，只显示前 300 段。</div>';
+    list.innerHTML = html;
+  };
+
+  const render = (mode) => {
+    document.querySelectorAll("#diff-tabs .tab").forEach(t => {
+      t.classList.toggle("on", t.dataset.mode === mode);
+    });
+    return mode === "full" ? showFull() : showChanges();
+  };
+  document.querySelectorAll("#diff-tabs .tab").forEach(t => {
+    t.onclick = () => render(t.dataset.mode);
+  });
+  render("changes");
 }
 
 async function refresh() {
@@ -1112,6 +1849,7 @@ setInterval(pollStamp, 3000);
 window.addEventListener("focus", pollStamp);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) pollStamp(); });
 
+decorate();
 refresh();
 </script>
 </body>

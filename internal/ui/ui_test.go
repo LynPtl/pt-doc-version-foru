@@ -83,105 +83,6 @@ func TestCheckinAndVersionsThroughAPI(t *testing.T) {
 	}
 }
 
-func multipartBody(fields map[string]string, fileField, fileName, content string) (*bytes.Buffer, string) {
-	var b bytes.Buffer
-	w := multipart.NewWriter(&b)
-	for k, v := range fields {
-		w.WriteField(k, v)
-	}
-	fw, _ := w.CreateFormFile(fileField, fileName)
-	fw.Write([]byte(content))
-	w.Close()
-	return &b, w.FormDataContentType()
-}
-
-// 页面必须能创建并行稿：浏览器拿不到路径，只能上传内容。
-func TestImportUploadCreatesLine(t *testing.T) {
-	s, root := newUI(t)
-	os.WriteFile(filepath.Join(root, "a.txt"), []byte("主线内容"), 0o644)
-	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/checkin?k="+s.Key(), strings.NewReader(`{"paths":["a.txt"]}`)))
-	if rec.Code != 200 {
-		t.Fatalf("checkin failed: %s", rec.Body.String())
-	}
-
-	body, ct := multipartBody(map[string]string{"path": "a.txt"}, "file", "同事稿.txt", "同事改的内容")
-	req := httptest.NewRequest("POST", "/api/import?k="+s.Key(), body)
-	req.Header.Set("Content-Type", ct)
-	rec = httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, req)
-	if rec.Code != 200 {
-		t.Fatalf("import failed: %d %s", rec.Code, rec.Body.String())
-	}
-
-	rec = httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/lines?k="+s.Key(), nil))
-	if !strings.Contains(rec.Body.String(), `"merged":false`) {
-		t.Fatalf("line not created: %s", rec.Body.String())
-	}
-}
-
-func TestMergeUploadClosesLine(t *testing.T) {
-	s, root := newUI(t)
-	os.WriteFile(filepath.Join(root, "a.txt"), []byte("主线"), 0o644)
-	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/checkin?k="+s.Key(), strings.NewReader(`{"paths":["a.txt"]}`)))
-
-	body, ct := multipartBody(map[string]string{"path": "a.txt"}, "file", "同事稿.txt", "同事改的")
-	req := httptest.NewRequest("POST", "/api/import?k="+s.Key(), body)
-	req.Header.Set("Content-Type", ct)
-	rec = httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, req)
-	if rec.Code != 200 {
-		t.Fatalf("import failed: %s", rec.Body.String())
-	}
-
-	rec = httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/lines?k="+s.Key(), nil))
-	var lines struct {
-		Lines []struct {
-			Name string `json:"name"`
-		} `json:"lines"`
-	}
-	json.Unmarshal(rec.Body.Bytes(), &lines)
-	if len(lines.Lines) != 1 {
-		t.Fatalf("lines = %+v", lines)
-	}
-
-	body, ct = multipartBody(map[string]string{"path": "a.txt", "line": lines.Lines[0].Name, "note": "合并"}, "file", "最终稿.txt", "最终内容")
-	req = httptest.NewRequest("POST", "/api/merge?k="+s.Key(), body)
-	req.Header.Set("Content-Type", ct)
-	rec = httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, req)
-	if rec.Code != 200 {
-		t.Fatalf("merge failed: %d %s", rec.Code, rec.Body.String())
-	}
-
-	b, _ := os.ReadFile(filepath.Join(root, "a.txt"))
-	if string(b) != "最终内容" {
-		t.Fatalf("worktree not updated: %q", b)
-	}
-}
-
-func TestImportRejectsWrongExtension(t *testing.T) {
-	s, root := newUI(t)
-	os.WriteFile(filepath.Join(root, "a.docx"), []byte("x"), 0o644)
-	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/checkin?k="+s.Key(), strings.NewReader(`{"paths":["a.docx"]}`)))
-
-	body, ct := multipartBody(map[string]string{"path": "a.docx"}, "file", "同事.txt", "文本内容")
-	req := httptest.NewRequest("POST", "/api/import?k="+s.Key(), body)
-	req.Header.Set("Content-Type", ct)
-	rec = httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, req)
-	if rec.Code != 400 {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), "扩展名不一致") {
-		t.Fatalf("unhelpful error: %s", rec.Body.String())
-	}
-}
-
 func TestPreviewAndDownloadAndDiff(t *testing.T) {
 	s, root := newUI(t)
 	os.WriteFile(filepath.Join(root, "a.txt"), []byte("金额为35万元"), 0o644)
@@ -510,5 +411,112 @@ func TestPrepareAndCheckinWithNotes(t *testing.T) {
 	}
 	if len(vs.Versions) != 1 || vs.Versions[0].Note != "确认过的说明" {
 		t.Fatalf("note not applied: %+v", vs.Versions)
+	}
+}
+
+func uploadBody(fields map[string]string, fileName, content string) (*bytes.Buffer, string) {
+	var b bytes.Buffer
+	w := multipart.NewWriter(&b)
+	for k, v := range fields {
+		w.WriteField(k, v)
+	}
+	fw, _ := w.CreateFormFile("file", fileName)
+	fw.Write([]byte(content))
+	w.Close()
+	return &b, w.FormDataContentType()
+}
+
+func TestUploadWritesIntoWorktree(t *testing.T) {
+	s, root := newUI(t)
+	body, ct := uploadBody(map[string]string{"target": "导入/采购合同.docx", "mode": "new"}, "采购合同.docx", "合同正文")
+	req := httptest.NewRequest("POST", "/api/upload?k="+s.Key(), body)
+	req.Header.Set("Content-Type", ct)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("upload status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var res struct {
+		OK    bool   `json:"ok"`
+		Path  string `json:"path"`
+		Saved bool   `json:"saved"`
+		Note  string `json:"note"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || !res.OK || res.Path != "导入/采购合同.docx" || !res.Saved {
+		t.Fatalf("upload response = %s", rec.Body.String())
+	}
+	if res.Note != "导入" {
+		t.Fatalf("auto checkin note = %q", res.Note)
+	}
+	b, err := os.ReadFile(filepath.Join(root, "导入", "采购合同.docx"))
+	if err != nil || string(b) != "合同正文" {
+		t.Fatalf("file not written: %q %v", b, err)
+	}
+
+	// 导入会自动记一版。
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/versions?k="+s.Key()+"&path=导入/采购合同.docx", nil))
+	var vs struct {
+		Versions []any `json:"versions"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &vs)
+	if len(vs.Versions) != 1 {
+		t.Fatalf("upload should auto-checkin one version: %s", rec.Body.String())
+	}
+}
+
+func TestOpenFolderEndpoint(t *testing.T) {
+	s, root := newUI(t)
+	old := openFolder
+	called := ""
+	openFolder = func(dir string) error { called = dir; return nil }
+	defer func() { openFolder = old }()
+
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/open-folder?k="+s.Key(), nil))
+	if rec.Code != 200 {
+		t.Fatalf("open-folder status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if called != root {
+		t.Fatalf("opened %q, want %q", called, root)
+	}
+
+	// 选中次级目录里的文件时，应该打开它所在目录，而不是根目录。
+	if err := os.MkdirAll(filepath.Join(root, "合同"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "/api/open-folder?k="+s.Key(),
+		strings.NewReader(`{"path":"合同/设备采购合同.docx"}`))
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("open-folder status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if want := filepath.Join(root, "合同"); called != want {
+		t.Fatalf("opened %q, want %q", called, want)
+	}
+}
+
+func TestDeleteEndpointRemovesAndKeepsHistory(t *testing.T) {
+	s, root := newUI(t)
+	os.WriteFile(filepath.Join(root, "a.txt"), []byte("v1"), 0o644)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/checkin?k="+s.Key(), strings.NewReader(`{"paths":["a.txt"]}`)))
+	if rec.Code != 200 {
+		t.Fatalf("checkin: %s", rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/delete?k="+s.Key(), strings.NewReader(`{"path":"a.txt"}`)))
+	if rec.Code != 200 {
+		t.Fatalf("delete: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, "a.txt")); !os.IsNotExist(err) {
+		t.Fatal("file still exists")
+	}
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/versions?k="+s.Key()+"&path=a.txt", nil))
+	if !strings.Contains(rec.Body.String(), `"versions"`) || strings.Contains(rec.Body.String(), `"versions":[]`) {
+		t.Fatalf("history lost: %s", rec.Body.String())
 	}
 }

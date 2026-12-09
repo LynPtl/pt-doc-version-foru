@@ -31,7 +31,7 @@ const serverInstructions = `docvault 管理的是用户的文档目录。它虽�
 1. 禁止在这个目录里执行任何破坏性 git 命令：git clean、git reset --hard、git checkout -- .、git restore .；
 2. 回滚请使用 restore 工具（或让用户说「回到某版」），不要用 git 命令恢复；
 3. 未存档的新文件在 git 看来是"未跟踪文件"，git clean -fd 会直接删掉用户的真实文档；
-4. 需要看历史用 list_versions，需要对比用 compare，需要合并用 merge_line。`
+4. 需要看历史用 list_versions，需要看某一版内容用 preview_version。`
 
 type request struct {
 	JSONRPC string          `json:"jsonrpc"`

@@ -3,9 +3,8 @@ package store
 // 本文件实现"不依赖工作区索引"的提交：直接写 blob / tree / commit 对象。
 //
 // 为什么不用 Worktree：分片仓共用同一个工作区，而 go-git 的索引是按仓库
-// 存放的；切换分片、创建版本线、做汇合时若走 checkout/index，会互相污染，
-// 甚至改写用户的文件。直接构造对象则完全无副作用，也让"两条线并存"和
-// "汇合提交（双父）"变得简单。
+// 存放的；切换分片、写提交时若走 checkout/index，会互相污染，甚至改写
+// 用户的文件。直接构造对象则完全无副作用。
 
 import (
 	"bytes"
@@ -31,7 +30,7 @@ type FileInput struct {
 }
 
 // CommitFiles 直接构造一个提交并更新指定分支，返回提交 hash。
-// parents 为空表示根提交；多于一个父提交即汇合提交。
+// parents 为空表示根提交；正常存档只有一个父提交。
 func (r *Repo) CommitFiles(files []FileInput, m msg.Commit, parents []plumbing.Hash, branch string) (string, error) {
 	c := &object.Commit{
 		Author:       object.Signature{Name: r.author.Name, Email: r.author.Email, When: nowFn()},
@@ -200,26 +199,6 @@ func (r *Repo) SetBranch(name string, h plumbing.Hash) error {
 	return r.storer.SetReference(plumbing.NewHashReference(plumbing.NewBranchReferenceName(name), h))
 }
 
-// ListBranches 返回本地分支名（不含 refs/heads 前缀）。
-func (r *Repo) ListBranches() ([]string, error) {
-	it, err := r.storer.IterReferences()
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	err = it.ForEach(func(ref *plumbing.Reference) error {
-		if ref.Type() == plumbing.HashReference && ref.Name().IsBranch() {
-			out = append(out, ref.Name().Short())
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	sort.Strings(out)
-	return out, nil
-}
-
 // CurrentBranch 返回 HEAD 指向的分支名，未初始化时返回 main。
 func (r *Repo) CurrentBranch() string {
 	ref, err := r.storer.Reference(plumbing.HEAD)
@@ -229,7 +208,7 @@ func (r *Repo) CurrentBranch() string {
 	return "master"
 }
 
-// CommitByHash 读取提交对象，供对比与汇合使用。
+// CommitByHash 读取提交对象，供检索与恢复使用。
 func (r *Repo) CommitByHash(hash string) (*object.Commit, error) {
 	return r.git.CommitObject(plumbing.NewHash(hash))
 }
@@ -255,62 +234,9 @@ func (r *Repo) IsAncestor(a, b plumbing.Hash) (bool, error) {
 	return ca.IsAncestor(cb)
 }
 
-// MergeBase 返回两个提交的最近公共祖先。
-func (r *Repo) MergeBase(a, b plumbing.Hash) (plumbing.Hash, bool) {
-	seen := map[plumbing.Hash]bool{}
-	queue := []plumbing.Hash{a}
-	for len(queue) > 0 {
-		h := queue[0]
-		queue = queue[1:]
-		if seen[h] {
-			continue
-		}
-		seen[h] = true
-		c, err := r.CommitByHash(h.String())
-		if err != nil {
-			continue
-		}
-		queue = append(queue, c.ParentHashes...)
-	}
-
-	queue = []plumbing.Hash{b}
-	visited := map[plumbing.Hash]bool{}
-	for len(queue) > 0 {
-		h := queue[0]
-		queue = queue[1:]
-		if visited[h] {
-			continue
-		}
-		visited[h] = true
-		if seen[h] {
-			return h, true
-		}
-		c, err := r.CommitByHash(h.String())
-		if err != nil {
-			continue
-		}
-		queue = append(queue, c.ParentHashes...)
-	}
-	return plumbing.ZeroHash, false
-}
-
 // VersionByHash 把提交 hash 读成一条历史记录。
 func (r *Repo) VersionByHash(hash string) (Version, error) {
 	return r.versionOf(hash)
-}
-
-// HashOfLine 返回主线的当前提交或指定版本线的提交。
-func (r *Repo) HashOfLine(line, mainBranch string) (plumbing.Hash, error) {
-	if line == "" || line == "main" || line == "主线" {
-		if h, ok := r.HeadHash(); ok {
-			return h, nil
-		}
-		return plumbing.ZeroHash, fmt.Errorf("主线还没有提交")
-	}
-	if h, ok := r.BranchHash(line); ok {
-		return h, nil
-	}
-	return plumbing.ZeroHash, fmt.Errorf("找不到版本线 %s", line)
 }
 
 // syncIndex 把索引重建为当前提交的树。

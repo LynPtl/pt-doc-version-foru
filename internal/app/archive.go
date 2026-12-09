@@ -242,3 +242,8 @@ func (a *App) Orphans() ([]DocInfo, error) {
 	})
 	return out, nil
 }
+
+func contentHash(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])[:8]
+}

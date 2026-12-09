@@ -50,45 +50,102 @@ func describe(changes []diff.Change) string {
 	}
 	add, del, mod := diff.Summary(changes)
 
-	// 先给一条"看得懂"的主体（改了哪段），再补其余计数。
-	lead := ""
-	usedAdd, usedDel, usedMod := 0, 0, 0
-	switch {
-	case mod > 0:
+	// 计数放最前面，保证不会被截断；后面再给一个可读的样例。
+	sample := ""
+	if mod > 0 {
 		for _, c := range changes {
 			if c.Kind == diff.Modified {
-				lead = "修改：" + c.New
-				usedMod = 1
+				sample = c.New
 				break
 			}
 		}
-	case add > 0:
+	}
+	if sample == "" && add > 0 {
 		for _, c := range changes {
 			if c.Kind == diff.Added {
-				lead = "新增：" + c.New
-				usedAdd = 1
+				sample = c.New
 				break
 			}
 		}
-	case del > 0:
-		lead = "删除：" + changes[0].Old
-		usedDel = 1
+	}
+	if sample == "" && del > 0 {
+		for _, c := range changes {
+			if c.Kind == diff.Removed {
+				sample = c.Old
+				break
+			}
+		}
 	}
 
 	var parts []string
-	if mod-usedMod > 0 {
-		parts = append(parts, fmt.Sprintf("另修改%d段", mod-usedMod))
+	if mod > 0 {
+		parts = append(parts, fmt.Sprintf("改 %d 段", mod))
 	}
-	if add-usedAdd > 0 {
-		parts = append(parts, fmt.Sprintf("另新增%d段", add-usedAdd))
+	if add > 0 {
+		parts = append(parts, fmt.Sprintf("增 %d 段", add))
 	}
-	if del-usedDel > 0 {
-		parts = append(parts, fmt.Sprintf("另删除%d段", del-usedDel))
+	if del > 0 {
+		parts = append(parts, fmt.Sprintf("删 %d 段", del))
 	}
-	if len(parts) == 0 {
-		return clip(lead)
+	head := strings.Join(parts, "、")
+	sample = sampleText(sample)
+	if sample == "" {
+		return head
 	}
-	return clip(lead + "，" + strings.Join(parts, "、"))
+	budget := maxRunes - utf8.RuneCountInString(head) - 1 // 分隔符「；」
+	if budget < 6 {
+		return head
+	}
+	return head + "；" + clipRunes(sample, budget)
+}
+
+// sampleText 只留一行、去掉句末标点，避免出现「……。」这种读起来别扭的结尾。
+func sampleText(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	s = strings.TrimSpace(s)
+	s = stripOrdinal(s)
+	s = strings.TrimRight(s, "。；;，,、!?！？")
+	return s
+}
+
+// stripOrdinal 去掉「一、」「1. 」这类段首编号，样例更像一句话。
+func stripOrdinal(s string) string {
+	if i := strings.Index(s, "、"); i > 0 && i <= 3 {
+		head, ok := s[:i], true
+		for _, r := range head {
+			if !strings.ContainsRune("一二三四五六七八九十百", r) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return strings.TrimSpace(s[i+len("、"):])
+		}
+	}
+	if i := strings.Index(s, ". "); i > 0 && i <= 3 {
+		head, ok := s[:i], true
+		for _, r := range head {
+			if r < '0' || r > '9' {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return strings.TrimSpace(s[i+2:])
+		}
+	}
+	return s
+}
+
+func clipRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	if n <= 1 {
+		return "…"
+	}
+	return string(r[:n-1]) + "…"
 }
 
 func clip(s string) string {

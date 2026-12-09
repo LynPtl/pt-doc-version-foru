@@ -1,4 +1,4 @@
-// Package ui 提供本机页面：列文件、看时间线、回滚、处理并行稿。
+// Package ui 提供本机页面：列文件、看时间线、回滚、预览与对比。
 //
 // 只绑定 127.0.0.1，并强制带一次性访问密钥，避免本机其它程序顺手套取数据。
 package ui
@@ -87,7 +87,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/orphans", s.guard(s.handleOrphans))
 	mux.HandleFunc("/api/resolve-pull", s.guard(s.handleResolvePull))
 	mux.HandleFunc("/api/note", s.guard(s.handleNote))
-	mux.HandleFunc("/api/lines", s.guard(s.handleLines))
 	mux.HandleFunc("/api/preview", s.guard(s.handlePreview))
 	mux.HandleFunc("/api/download", s.guard(s.handleDownload))
 	mux.HandleFunc("/api/render", s.guard(s.handleRender))
@@ -97,10 +96,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/prepare", s.guard(s.handlePrepare))
 	mux.HandleFunc("/api/llm", s.guard(s.handleLLM))
 	mux.HandleFunc("/api/llm/test", s.guard(s.handleLLMTest))
+	mux.HandleFunc("/api/llm/toggle", s.guard(s.handleLLMToggle))
+	mux.HandleFunc("/api/office", s.guard(s.handleOffice))
+	mux.HandleFunc("/api/pdf", s.guard(s.handlePDF))
 	mux.HandleFunc("/api/restore", s.guard(s.handleRestore))
-	mux.HandleFunc("/api/import", s.guard(s.handleImport))
-	mux.HandleFunc("/api/compare", s.guard(s.handleCompare))
-	mux.HandleFunc("/api/merge", s.guard(s.handleMerge))
+	mux.HandleFunc("/api/upload", s.guard(s.handleUpload))
+	mux.HandleFunc("/api/delete", s.guard(s.handleDelete))
+	mux.HandleFunc("/api/open-folder", s.guard(s.handleOpenFolder))
 	return mux
 }
 
@@ -215,14 +217,14 @@ func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "versions": out})
 }
 
-// handleResolvePull 以远端为准，把本地这条链留成并行稿。
+// handleResolvePull 以远端为准；本机文件保留在工作区，重新存档即可。
 func (s *Server) handleResolvePull(w http.ResponseWriter, r *http.Request) {
-	lines, err := s.app.KeepRemoteFromPull()
+	backups, err := s.app.KeepRemoteFromPull()
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "lines": lines})
+	writeJSON(w, 200, map[string]any{"ok": true, "count": len(backups)})
 }
 
 // handleOrphans 列出「历史里有、工作区里没了」的文件，分页给页面用。
@@ -317,7 +319,7 @@ func (s *Server) handleBriefs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "briefs": out})
 }
 
-// summarize 把段落差异压成一句人话：改 2 段，新增 1 段：金额由 30 万改为 38 万。
+// summarize 把段落差异压成一句人话：改 2 段、增 1 段；金额由 30 万改为 38 万。
 func summarize(changes []diff.Change) string {
 	if len(changes) == 0 {
 		return "内容没变"
@@ -332,29 +334,59 @@ func summarize(changes []diff.Change) string {
 			del++
 		case diff.Modified:
 			mod++
-			if sample == "" {
+		}
+	}
+	if mod > 0 || add > 0 || del > 0 {
+		for _, c := range changes {
+			if c.Kind == diff.Modified {
 				sample = c.New
+				break
 			}
 		}
 	}
+	if sample == "" {
+		for _, c := range changes {
+			if c.Kind == diff.Added {
+				sample = c.New
+				break
+			}
+		}
+	}
+	if sample == "" {
+		for _, c := range changes {
+			if c.Kind == diff.Removed {
+				sample = c.Old
+				break
+			}
+		}
+	}
+
 	var parts []string
 	if mod > 0 {
 		parts = append(parts, fmt.Sprintf("改 %d 段", mod))
 	}
 	if add > 0 {
-		parts = append(parts, fmt.Sprintf("新增 %d 段", add))
+		parts = append(parts, fmt.Sprintf("增 %d 段", add))
 	}
 	if del > 0 {
 		parts = append(parts, fmt.Sprintf("删 %d 段", del))
 	}
-	s := strings.Join(parts, "，")
-	if sample != "" {
-		if rs := []rune(sample); len(rs) > 24 {
-			sample = string(rs[:24]) + "…"
-		}
-		s += "：" + sample
+	head := strings.Join(parts, "、")
+	sample = strings.Join(strings.Fields(sample), " ")
+	sample = strings.TrimSpace(sample)
+	sample = strings.TrimRight(sample, "。；;，,、!?！？")
+	if sample == "" {
+		return head
 	}
-	return s
+	budget := 48 - len([]rune(head)) - 1
+	if budget < 6 {
+		return head
+	}
+	r := []rune(sample)
+	if len(r) > budget {
+		sample = string(r[:budget-1]) + "…"
+	}
+	return head + "；" + sample
 }
 
 // handleNote 改写某一版的说明。历史本身不改，只覆盖显示用的文字。
@@ -450,24 +482,6 @@ func asciiName(s string) string {
 	return b.String()
 }
 
-func (s *Server) handleLines(w http.ResponseWriter, r *http.Request) {
-	lines, err := s.app.ListLines()
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	type item struct {
-		Name    string `json:"name"`
-		Updated string `json:"updated"`
-		Merged  bool   `json:"merged"`
-	}
-	out := make([]item, 0, len(lines))
-	for _, l := range lines {
-		out = append(out, item{Name: l.Name, Updated: l.Updated.Format("2006-01-02 15:04"), Merged: l.Merged})
-	}
-	writeJSON(w, 200, map[string]any{"ok": true, "lines": out})
-}
-
 func (s *Server) handleCheckin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Paths []string `json:"paths"`
@@ -548,6 +562,42 @@ func (s *Server) handleLLM(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "llm": s.app.LLMStatus()})
 }
 
+func (s *Server) handleLLMToggle(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Disabled bool `json:"disabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, err)
+		return
+	}
+	if err := s.app.SetLLMDisabled(req.Disabled); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "llm": s.app.LLMStatus()})
+}
+
+func (s *Server) handleOffice(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]any{"ok": true, "office": s.app.OfficeStatus()})
+}
+
+func (s *Server) handlePDF(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	data, available, err := s.app.PDFPreview(q.Get("path"), q.Get("version"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if !available {
+		http.Error(w, "没有检测到 LibreOffice", http.StatusUnsupportedMediaType)
+		return
+	}
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", "inline")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Write(data)
+}
+
 func (s *Server) handleLLMTest(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Base  string `json:"base"`
@@ -581,11 +631,11 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "version": v.Hash, "note": v.Note})
 }
 
-// 浏览器拿不到本地路径，只能把文件内容传上来。
-func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<20)
-	if err := r.ParseMultipartForm(64 << 20); err != nil {
-		fail(w, fmt.Errorf("读取上传失败（单个文件上限 64 MB）: %w", err))
+// handleUpload 把上传文件写进工作目录，并自动记一版。
+func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 60<<20)
+	if err := r.ParseMultipartForm(60 << 20); err != nil {
+		fail(w, fmt.Errorf("读取上传失败（单个文件上限 50 MB）: %w", err))
 		return
 	}
 	f, hdr, err := r.FormFile("file")
@@ -599,58 +649,66 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	v, err := s.app.ImportParallelBytes(r.FormValue("path"), data, hdr.Filename, r.FormValue("base"))
+	res, err := s.app.ImportFile(r.FormValue("target"), data, hdr.Filename, r.FormValue("mode"))
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "version": v.Hash, "note": v.Note})
+	note := "导入"
+	if res.Replaced {
+		note = "覆盖导入"
+	}
+	vs, saveErr := s.app.Checkin([]string{res.Path}, note)
+	out := map[string]any{
+		"ok": true, "path": res.Path, "mode": res.Mode,
+		"replaced": res.Replaced, "backup": res.Backup, "size": res.Size,
+	}
+	if saveErr != nil {
+		out["saved"] = false
+		out["save_error"] = saveErr.Error()
+	} else {
+		out["saved"] = true
+		if len(vs) > 0 {
+			out["version"] = vs[0].Hash
+			out["note"] = vs[0].Note
+		}
+	}
+	writeJSON(w, 200, out)
 }
 
-func (s *Server) handleCompare(w http.ResponseWriter, r *http.Request) {
+// openFolder 可以在测试里替换，避免真的弹出资源管理器。
+var openFolder = openFolderImpl
+
+func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Path  string `json:"path"`
-		LineA string `json:"lineA"`
-		LineB string `json:"lineB"`
+		Path string `json:"path"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		fail(w, err)
 		return
 	}
-	if req.LineA == "" {
-		req.LineA = app.MainLine
-	}
-	got, err := s.app.Compare(req.Path, req.LineA, req.LineB)
-	if err != nil {
+	if err := s.app.RemoveDocument(req.Path); err != nil {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "changes": got})
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
-func (s *Server) handleMerge(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<20)
-	if err := r.ParseMultipartForm(64 << 20); err != nil {
-		fail(w, fmt.Errorf("读取上传失败（单个文件上限 64 MB）: %w", err))
-		return
+func (s *Server) handleOpenFolder(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path string `json:"path"`
 	}
-	f, hdr, err := r.FormFile("file")
-	if err != nil {
-		fail(w, fmt.Errorf("没有收到最终稿: %w", err))
-		return
-	}
-	defer f.Close()
-	data, err := io.ReadAll(f)
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	dir, err := s.app.DirToOpen(req.Path)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	v, err := s.app.MergeLineBytes(r.FormValue("path"), r.FormValue("line"), data, hdr.Filename, r.FormValue("note"))
-	if err != nil {
+	if err := openFolder(dir); err != nil {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "version": v.Hash, "note": v.Note})
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 // parsePort 兼容 "0"（随机端口）。

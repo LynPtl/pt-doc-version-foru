@@ -19,8 +19,9 @@ import (
 )
 
 type llmSettings struct {
-	Base  string `json:"base"`
-	Model string `json:"model"`
+	Base     string `json:"base"`
+	Model    string `json:"model"`
+	Disabled bool   `json:"disabled,omitempty"`
 }
 
 type appSettings struct {
@@ -84,12 +85,15 @@ func (a *App) llmValues() (base, model, key, source string) {
 // LLMStatus 是给页面看的、不含密钥的状态。
 func (a *App) LLMStatus() map[string]any {
 	base, model, key, source := a.llmValues()
+	enabled := !a.settings.LLM.Disabled
 	return map[string]any{
 		"base":       base,
 		"model":      model,
 		"hasKey":     key != "",
 		"source":     source,
-		"configured": base != "" && model != "",
+		"enabled":    enabled,
+		"hasConfig":  base != "" && model != "",
+		"configured": base != "" && model != "" && enabled,
 	}
 }
 
@@ -102,7 +106,11 @@ func (a *App) SetLLM(base, model, key string) error {
 	if base != "" && !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
 		return errors.New("端点地址要以 http:// 或 https:// 开头")
 	}
-	a.settings.LLM = llmSettings{Base: base, Model: model}
+	disabled := a.settings.LLM.Disabled
+	if base == "" {
+		disabled = false
+	}
+	a.settings.LLM = llmSettings{Base: base, Model: model, Disabled: disabled}
 	if err := a.saveSettings(); err != nil {
 		return err
 	}
@@ -114,6 +122,22 @@ func (a *App) SetLLM(base, model, key string) error {
 		if err := a.keyStore().Save(key); err != nil && !errors.Is(err, cred.ErrUnsupported) {
 			return fmt.Errorf("无法安全保存 API Key: %w", err)
 		}
+	}
+	a.notes = generatorFromSettings(a)
+	return nil
+}
+
+// SetLLMDisabled 暂停/恢复模型接入；暂停时保留端点与 key，随时可恢复。
+func (a *App) SetLLMDisabled(disabled bool) error {
+	if !disabled {
+		base, model, _, _ := a.llmValues()
+		if base == "" || model == "" {
+			return errors.New("先在设置里填端点和模型，再启用")
+		}
+	}
+	a.settings.LLM.Disabled = disabled
+	if err := a.saveSettings(); err != nil {
+		return err
 	}
 	a.notes = generatorFromSettings(a)
 	return nil
@@ -146,6 +170,9 @@ func (a *App) TestLLMConfig(ctx context.Context, base, model, key string) error 
 }
 
 func generatorFromSettings(a *App) note.Generator {
+	if a.settings.LLM.Disabled {
+		return note.Rule{}
+	}
 	base, model, key, _ := a.llmValues()
 	if base == "" || model == "" {
 		return note.Rule{}

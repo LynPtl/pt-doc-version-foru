@@ -97,7 +97,17 @@ func (a *App) mergeIndexFromHistory() error {
 	return a.idx.Save(a.indexPath())
 }
 
-// remoteShardNames 列出账号里属于本工作区的分片仓（docs-001、docs-002…）。
+// backupName 是冲突时给本机提交留的隐藏备份分支；不展示给用户。
+func backupName(label string) string {
+	base := strings.Map(func(r rune) rune {
+		if r == '/' || r == '\\' || r == ' ' {
+			return '-'
+		}
+		return r
+	}, label)
+	return "backup/" + base + "-" + time.Now().Format("0102-1504")
+}
+
 func (a *App) remoteShardNames(ctx context.Context) ([]string, error) {
 	if a.api == nil {
 		return nil, nil
@@ -142,8 +152,8 @@ func (a *App) maybePull() {
 	_ = a.saveState()
 }
 
-// KeepRemoteFromPull 以远端为准：主线对齐到远端，本地这条提交链存成一条并行稿。
-// 不做自动合并，也不删本地提交——用户在页面上还能看到它，想找回就对比合并。
+// KeepRemoteFromPull 以远端为准：主线对齐到远端，本机原来的提交留成一条隐藏备份分支。
+// 分支不展示给用户；工作区文件不动，用户重新存档即可把本机内容记到新主线之上。
 func (a *App) KeepRemoteFromPull() ([]string, error) {
 	if unlock, err := a.lock(); err == nil {
 		defer unlock()
@@ -174,12 +184,12 @@ func (a *App) KeepRemoteFromPull() ([]string, error) {
 			continue // 本来就能快进，交给 Pull 处理
 		}
 
-		name := lineName("本机")
+		name := backupName("本机")
 		for i := 2; ; i++ {
 			if _, exists := r.BranchHash(name); !exists {
 				break
 			}
-			name = lineName("本机") + "-" + strconv.Itoa(i)
+			name = backupName("本机") + "-" + strconv.Itoa(i)
 		}
 		if err := r.CreateBranch(name, local); err != nil {
 			return created, err
@@ -198,9 +208,9 @@ func (a *App) KeepRemoteFromPull() ([]string, error) {
 		a.st.Pending = false
 		a.st.PullError = ""
 		_ = a.saveState()
-		// 并行稿也要推上去：否则它只在这台机器上，换台电脑看不见，也起不到备份作用。
+		// 备份分支也要推上去：否则它只在这台机器上，换台电脑看不见。
 		if err := a.Sync(); err != nil {
-			return created, fmt.Errorf("已对齐远端并把本地存成并行稿，但推送失败：%w", err)
+			return created, fmt.Errorf("已按远端对齐，但本机备份没推上去：%w", err)
 		}
 		return created, nil
 	}

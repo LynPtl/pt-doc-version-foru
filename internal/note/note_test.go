@@ -24,7 +24,7 @@ func TestRuleDescribesSingleModification(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
-	if len(got) != 1 || !strings.Contains(got[0], "38") || !strings.Contains(got[0], "修改") {
+	if len(got) != 1 || !strings.Contains(got[0], "38") || !strings.Contains(got[0], "改 1 段") {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -42,8 +42,7 @@ func TestRuleCountsWhenManyChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
-	if !strings.Contains(got[0], "修改：b") || !strings.Contains(got[0], "另修改1段") ||
-		!strings.Contains(got[0], "另新增1段") || !strings.Contains(got[0], "另删除1段") {
+	if !strings.Contains(got[0], "改 2 段、增 1 段、删 1 段") || !strings.Contains(got[0], "b") {
 		t.Fatalf("got %q", got[0])
 	}
 }

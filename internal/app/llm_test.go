@@ -89,3 +89,36 @@ func TestPrepareMarksFallback(t *testing.T) {
 		t.Fatalf("fallback not reported: %+v", props)
 	}
 }
+
+func TestLLMDisableKeepsConfigAndFallsBack(t *testing.T) {
+	a, root := newApp(t, Options{})
+	if err := a.SetLLM("http://127.0.0.1:11434/v1", "qwen2.5:7b", "sk-local"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetLLMDisabled(true); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	st := a.LLMStatus()
+	if st["enabled"] != false || st["configured"] != false || st["hasConfig"] != true {
+		t.Fatalf("unexpected disabled status: %+v", st)
+	}
+	if st["base"] != "http://127.0.0.1:11434/v1" {
+		t.Fatalf("config should be kept: %+v", st)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".docvault", "llmcred")); err != nil {
+		t.Fatalf("key should be kept: %v", err)
+	}
+	if _, ok := a.notes.(note.Rule); !ok {
+		t.Fatalf("disabled generator = %T, want note.Rule", a.notes)
+	}
+
+	if err := a.SetLLMDisabled(false); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	if st := a.LLMStatus(); st["enabled"] != true || st["configured"] != true {
+		t.Fatalf("unexpected enabled status: %+v", st)
+	}
+	if _, ok := a.notes.(*note.OpenAI); !ok {
+		t.Fatalf("enabled generator = %T, want *note.OpenAI", a.notes)
+	}
+}

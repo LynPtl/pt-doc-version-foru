@@ -682,7 +682,23 @@ func (a *App) Restore(path, version string) (store.Version, error) {
 			carriedFrom = src.Name() + "@" + short(full)
 		}
 	}
-	v, err := a.repos[a.st.Active].CheckinWith([]string{p}, "恢复到 "+short(full)+" 的版本", ids, "restore", carriedFrom)
+	// 说明里不放哈希：用户认的是「第几版 + 那一版的说明」。
+	note := "回到 " + short(full) + " 的版本"
+	if old, verr := src.VersionByHash(full); verr == nil {
+		note = "回到 " + old.Time.Format("2006-01-02 15:04") + " 的版本"
+	}
+	if vs, lerr := a.Log(p); lerr == nil {
+		for i, old := range vs {
+			if old.Hash == full {
+				note = fmt.Sprintf("回到第 %d 版", len(vs)-i)
+				if old.Note != "" {
+					note += "：" + old.Note
+				}
+				break
+			}
+		}
+	}
+	v, err := a.repos[a.st.Active].CheckinWith([]string{p}, note, ids, "restore", carriedFrom)
 	if errors.Is(err, store.ErrNoChange) {
 		// 把删掉的文件恢复到它最新一版时，内容和历史里的一样，没有新提交可写；
 		// 但文件已经被写回工作区，这对用户就是「找回来了」，不该报错。

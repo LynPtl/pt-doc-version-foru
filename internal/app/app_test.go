@@ -330,6 +330,9 @@ func TestRestoreKeepsUnsavedEditsAsVersion(t *testing.T) {
 	if !saved {
 		t.Fatalf("未存档的修改没被存下来，历史：%v", notes)
 	}
+	if got := vs[0].Note; !strings.Contains(got, "回到第 1 版：第一版") {
+		t.Fatalf("回滚说明应指回人话版本，得到 %q", got)
+	}
 }
 
 // 文件本来就和已存档的一致时，回滚不该多出一条记录。
