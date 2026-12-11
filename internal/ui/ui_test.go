@@ -428,7 +428,7 @@ func uploadBody(fields map[string]string, fileName, content string) (*bytes.Buff
 
 func TestUploadWritesIntoWorktree(t *testing.T) {
 	s, root := newUI(t)
-	body, ct := uploadBody(map[string]string{"target": "导入/采购合同.docx", "mode": "new"}, "采购合同.docx", "合同正文")
+	body, ct := uploadBody(map[string]string{"target": "导入/采购合同.txt", "mode": "new"}, "采购合同.txt", "合同正文")
 	req := httptest.NewRequest("POST", "/api/upload?k="+s.Key(), body)
 	req.Header.Set("Content-Type", ct)
 	rec := httptest.NewRecorder()
@@ -442,20 +442,20 @@ func TestUploadWritesIntoWorktree(t *testing.T) {
 		Saved bool   `json:"saved"`
 		Note  string `json:"note"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || !res.OK || res.Path != "导入/采购合同.docx" || !res.Saved {
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || !res.OK || res.Path != "导入/采购合同.txt" || !res.Saved {
 		t.Fatalf("upload response = %s", rec.Body.String())
 	}
-	if res.Note != "导入" {
-		t.Fatalf("auto checkin note = %q", res.Note)
+	if res.Note == "" || res.Note == "导入" {
+		t.Fatalf("auto checkin note should be generated, got %q", res.Note)
 	}
-	b, err := os.ReadFile(filepath.Join(root, "导入", "采购合同.docx"))
+	b, err := os.ReadFile(filepath.Join(root, "导入", "采购合同.txt"))
 	if err != nil || string(b) != "合同正文" {
 		t.Fatalf("file not written: %q %v", b, err)
 	}
 
 	// 导入会自动记一版。
 	rec = httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/versions?k="+s.Key()+"&path=导入/采购合同.docx", nil))
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/versions?k="+s.Key()+"&path=导入/采购合同.txt", nil))
 	var vs struct {
 		Versions []any `json:"versions"`
 	}
@@ -486,7 +486,7 @@ func TestOpenFolderEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := httptest.NewRequest("POST", "/api/open-folder?k="+s.Key(),
-		strings.NewReader(`{"path":"合同/设备采购合同.docx"}`))
+		strings.NewReader(`{"path":"合同/设备采购合同.txt"}`))
 	rec = httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
 	if rec.Code != 200 {
@@ -518,5 +518,45 @@ func TestDeleteEndpointRemovesAndKeepsHistory(t *testing.T) {
 	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/versions?k="+s.Key()+"&path=a.txt", nil))
 	if !strings.Contains(rec.Body.String(), `"versions"`) || strings.Contains(rec.Body.String(), `"versions":[]`) {
 		t.Fatalf("history lost: %s", rec.Body.String())
+	}
+}
+
+// 覆盖导入也必须像普通存档一样生成说明，不能固定写「覆盖导入」。
+func TestUploadReplaceGeneratesNote(t *testing.T) {
+	s, _ := newUI(t)
+	upload := func(mode, content string) []byte {
+		body, ct := uploadBody(map[string]string{"target": "覆盖.txt", "mode": mode}, "覆盖.txt", content)
+		req := httptest.NewRequest("POST", "/api/upload?k="+s.Key(), body)
+		req.Header.Set("Content-Type", ct)
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		if rec.Code != 200 {
+			t.Fatalf("upload %s status = %d: %s", mode, rec.Code, rec.Body.String())
+		}
+		return rec.Body.Bytes()
+	}
+
+	var first struct {
+		Note string `json:"note"`
+	}
+	if err := json.Unmarshal(upload("new", "第一段"), &first); err != nil {
+		t.Fatal(err)
+	}
+	if first.Note == "" || first.Note == "导入" || first.Note == "覆盖导入" {
+		t.Fatalf("first import note = %q", first.Note)
+	}
+
+	var second struct {
+		Note  string `json:"note"`
+		Saved bool   `json:"saved"`
+	}
+	if err := json.Unmarshal(upload("replace", "第一段\n新增的第二段"), &second); err != nil {
+		t.Fatal(err)
+	}
+	if !second.Saved {
+		t.Fatal("replace import was not saved")
+	}
+	if second.Note == "" || second.Note == "覆盖导入" || second.Note == "导入" {
+		t.Fatalf("replace import must generate a note, got %q", second.Note)
 	}
 }

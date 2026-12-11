@@ -695,11 +695,17 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	note := "导入"
-	if res.Replaced {
-		note = "覆盖导入"
+	// 导入也走与「存档」相同的说明生成：模型可用就当次生成；
+	// 模型不可用时 Prepare 会退回规则说明。不要把「导入」当成固定版本说明。
+	vs, saveErr := s.app.Checkin([]string{res.Path}, "")
+	if saveErr != nil {
+		// 文件不是可解析的 docx/xlsx/pptx 时，说明生成会失败；不能因此不存档。
+		fallback := "导入"
+		if res.Replaced {
+			fallback = "覆盖导入"
+		}
+		vs, saveErr = s.app.Checkin([]string{res.Path}, fallback)
 	}
-	vs, saveErr := s.app.Checkin([]string{res.Path}, note)
 	out := map[string]any{
 		"ok": true, "path": res.Path, "mode": res.Mode,
 		"replaced": res.Replaced, "backup": res.Backup, "size": res.Size,
